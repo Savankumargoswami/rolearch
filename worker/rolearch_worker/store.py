@@ -22,6 +22,10 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+# last_error for a board read only partly (some pages refused or out of reach). Not a failure: see close_stale.
+PARTIAL = "partial read: jobs not seen this run stay open"
+
+
 class Store(Protocol):
     def previous_count(self, company: Company) -> int: ...
     def hours_since_ok(self, company: Company) -> float | None: ...
@@ -187,13 +191,13 @@ class PostgresStore:
     def _company(self, cur, company: Company, count: int | None, error: str | None) -> None:
         cur.execute(
             """insert into companies (key, name, country, ats, token, careers_url, last_run_at, last_ok_at, last_job_count, last_error)
-               values (%s, %s, %s, %s, %s, %s, now(), case when %s::text is null then now() end, %s::integer, %s::text)
+               values (%s, %s, %s, %s, %s, %s, now(), case when %s::text is null or %s::text like 'partial read%%' then now() end, %s::integer, %s::text)
                on conflict (key) do update set name = excluded.name, country = excluded.country, careers_url = excluded.careers_url,
                  last_run_at = now(),
                  last_ok_at = coalesce(excluded.last_ok_at, companies.last_ok_at),
                  last_job_count = coalesce(excluded.last_job_count, companies.last_job_count),
                  last_error = excluded.last_error""",
-            (company.key, company.name, company.country, company.ats, company.token, company.careers_url, error, count, error),
+            (company.key, company.name, company.country, company.ats, company.token, company.careers_url, error, error, count, error),
         )
 
     def save(self, company: Company, jobs: list[dict]) -> tuple[int, int, int]:
@@ -215,7 +219,8 @@ class PostgresStore:
         updates = ", ".join(f"{c} = excluded.{c}" for c in self.COLS if c != "id")
         try:
             with self.conn.cursor() as cur:
-                self._company(cur, company, len(jobs), None)
+                # A partial read is a good read, but close_stale gives its unseen jobs longer (see there).
+                self._company(cur, company, len(jobs), PARTIAL if company.partial else None)
                 # How many of these are already stored: one number back, not every id the company ever had.
                 ids = [r[0] for r in rows]
                 cur.execute("select count(*) from jobs where id = any(%s)", (ids,))
@@ -288,17 +293,22 @@ class PostgresStore:
         self.conn.commit()
         return n
 
-    def close_stale(self, days: float) -> int:
+    def close_stale(self, days: float, throttled_days: float = 14) -> int:
         """Close open jobs no successful run has seen in `days`. A board that keeps failing (blocked, changed, gone)
-        would otherwise list jobs nobody can confirm are still open."""
+        would otherwise list jobs nobody can confirm are still open.
+        A board that is throttling us ("429 Too Many Requests") or was read only partly gets `throttled_days`
+        instead: its jobs went unseen because of how we read it, not because they closed. On 27 Nov 2026 the 3-day
+        rule closed 285,000 Workday jobs at 626 employers that were rate-limiting the crawler."""
         with self.conn.cursor() as cur:
             cur.execute(
                 "update jobs set status = 'closed', closed_at = now(), description = '' "
                 "where status = 'open' and last_seen_at < now() - make_interval(secs => %s) "
                 "and company_key not like 'rolearch:%%' and company_key not like 'feed:%%' "
                 # the board was read fine but our database failed to save it: not the board's fault
-                "and company_key not in (select key from companies where last_error like 'save failed%%' or last_error like 'store failed%%')",
-                (days * 86400,),
+                "and company_key not in (select key from companies where last_error like 'save failed%%' or last_error like 'store failed%%') "
+                "and (last_seen_at < now() - make_interval(secs => %s) "
+                "     or company_key not in (select key from companies where last_error like '%%429%%' or last_error like 'partial read%%'))",
+                (days * 86400, throttled_days * 86400),
             )
             n = cur.rowcount
         self.conn.commit()
