@@ -43,6 +43,8 @@ type Row = {
   verified: boolean;
   company_domain: string | null;
   employment_type: string | null;
+  /** Only on single-job lookups (openJobRecord), for the job's similar jobs. */
+  role_slug?: string | null;
 };
 
 const COLUMNS =
@@ -87,6 +89,7 @@ function toJob(r: Row, now: number): Job {
     verified: r.verified,
     companyDomain: r.company_domain,
     employment: r.employment_type ?? undefined,
+    ...(r.role_slug && { roleSlug: r.role_slug }),
   };
 }
 
@@ -157,7 +160,7 @@ async function openJobRecord(id: string): Promise<(Row & { description: string |
   cacheLife("hours");
   cacheTag("jobs");
   if (!URL || !KEY) throw new Error("no database");
-  const res = await fetch(`${URL}/rest/v1/jobs?select=${COLUMNS},description&id=eq.${encodeURIComponent(id)}&status=eq.open`, { headers: { apikey: KEY }, cache: "no-store" });
+  const res = await fetch(`${URL}/rest/v1/jobs?select=${COLUMNS},role_slug,description&id=eq.${encodeURIComponent(id)}&status=eq.open`, { headers: { apikey: KEY }, cache: "no-store" });
   if (!res.ok) throw new Error(`job lookup failed: ${res.status}`);
   const [row] = (await res.json()) as (Row & { description: string | null })[];
   return row ?? null;
@@ -179,6 +182,35 @@ export async function getJob(id: string): Promise<Job | undefined> {
     }
   }
   return (await getJobFeed()).jobs.find((j) => j.id === id);
+}
+
+/**
+ * A few other open jobs for the same role (else the same category), for a job page's "Similar jobs". Index-only
+ * lookups that answer in milliseconds: the full-text search used before took seconds on an uncached page, and Google
+ * waited for it on every job page it crawled.
+ */
+export async function similarJobs(job: Job): Promise<JobLite[]> {
+  "use cache";
+  cacheLife("hours");
+  cacheTag("jobs");
+  if (!URL || !KEY) return [];
+  const by = job.roleSlug
+    ? `role_slug=eq.${encodeURIComponent(job.roleSlug)}`
+    : job.category
+      ? `category=eq.${encodeURIComponent(job.category)}&order=posted_at.desc.nullslast`
+      : null;
+  if (!by) return [];
+  try {
+    const res = await fetch(`${URL}/rest/v1/jobs?select=${COLUMNS}&status=eq.open&${by}&id=neq.${encodeURIComponent(job.id)}&limit=4`, {
+      headers: { apikey: KEY },
+      cache: "no-store",
+    });
+    if (!res.ok) return [];
+    const now = Date.now();
+    return ((await res.json()) as Row[]).map((r) => toJob(r, now)).slice(0, 3);
+  } catch {
+    return [];
+  }
 }
 
 /**

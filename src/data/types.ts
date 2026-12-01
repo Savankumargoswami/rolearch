@@ -49,4 +49,6 @@ export type Job = JobLite & {
   lon?: number | null;
   /** full_time, part_time, contract, temporary or internship. Set only for jobs posted on Rolearch; feed jobs keep the column's default. */
   employment?: string;
+  /** The job's role (role_listings' role_slug), when its title maps to one. */
+  roleSlug?: string;
 };

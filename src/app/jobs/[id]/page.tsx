@@ -13,7 +13,7 @@ import { breadcrumbs, JsonLd } from "@/components/json-ld";
 import { JobRow } from "@/components/job-row";
 import { MatchRing } from "@/components/match-ring";
 import { CountedLink, ExternalApply, TrackButton } from "@/components/track-button";
-import { getJob, getJobFeed, getJobText, jobIsGone, searchJobs } from "@/data/db";
+import { getJob, getJobFeed, getJobText, jobIsGone, similarJobs } from "@/data/db";
 import { freeResources, hasResources } from "@/data/learning";
 import { FreeLearningCard } from "@/components/free-learning";
 import type { Job } from "@/data/types";
@@ -76,16 +76,6 @@ async function RoadmapLink({ title }: { title: string }) {
   );
 }
 
-/** Same kind of role: the title's core words, within the same category. */
-async function similarTo(job: Job) {
-  const words = job.title.replace(/\(.*?\)|[-–—|,].*$/g, " ").replace(/\b(senior|sr|junior|jr|staff|lead|principal|ii|iii|iv)\b\.?/gi, " ").trim().split(/\s+/).filter(Boolean);
-  // One generic word ("Associate", "Intern") matches 100,000+ jobs and is slow to rank: the newest jobs in the same
-  // category are just as relevant and fast.
-  const core = words.length > 1 ? words.slice(0, 3).join(" ") : "";
-  const { jobs } = await searchJobs({ q: core, cat: job.category ?? "all", where: "anywhere", remote: false, visa: false, pay: false, level: "any", sort: core ? "match" : "newest" }, 1, 4);
-  return jobs.filter((j) => j.id !== job.id).slice(0, 3);
-}
-
 const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 /** The plain-text description as simple HTML: paragraphs, and bullet lines as lists. */
@@ -105,8 +95,8 @@ function descriptionHtml(text: string) {
 const POSTED_TYPES: Record<string, string> = { full_time: "FULL_TIME", part_time: "PART_TIME", contract: "CONTRACTOR", temporary: "TEMPORARY", internship: "INTERN" };
 const TYPE_WORDS: [string, RegExp][] = [
   ["INTERN", /\bintern(ship)?s?\b|\bco-?op\b/i],
-  ["PART_TIME", /\bpart[- ]time\b|\bP\/T\b/i],
-  ["FULL_TIME", /\bfull[- ]time\b|\bF\/T\b/i],
+  ["PART_TIME", /\bpart[- ]?time\b|\bP\/T\b|\bteilzeit\b|\btemps partiel\b/i],
+  ["FULL_TIME", /\bfull[- ]?time\b|\bF\/T\b|\b40 hours\b|\bvollzeit\b|\btemps plein\b/i],
   ["PER_DIEM", /\bper[- ]diem\b|\bPRN\b/],
   ["TEMPORARY", /\b(temporary|seasonal) (role|position|job|assignment|employee|worker)s?\b/i],
   ["CONTRACTOR", /\bcontract(-to-hire)? (role|position|job|assignment)\b|\b(1099|W-?2) contract\b/i],
@@ -124,8 +114,10 @@ function validThrough(job: Job): string | undefined {
 
 function employmentTypes(job: Job, text: string): string[] {
   if (job.source === "Rolearch") return [POSTED_TYPES[job.employment ?? ""] ?? "FULL_TIME"];
-  for (const words of [job.title, text.slice(0, 4000)]) {
-    const found = TYPE_WORDS.filter(([, re]) => re.test(words)).map(([type]) => type);
+  // The title first, then the whole description: "Full time" is often in a closing "Schedule:" or "Job type:" line.
+  // An internship says so in its title; a description's "our interns" or "internship program" is about other jobs.
+  for (const [words, types] of [[job.title, TYPE_WORDS], [text, TYPE_WORDS.filter(([type]) => type !== "INTERN")]] as const) {
+    const found = types.filter(([, re]) => re.test(words)).map(([type]) => type);
     if (found.length) return found;
   }
   return [];
@@ -146,6 +138,13 @@ async function usState(job: Job): Promise<string | undefined> {
   }
   return new Set(places.map(([st]) => st)).size === 1 ? places[0][0] : undefined;
 }
+
+/** A US job whose "city" is only its state's code ("NC"). */
+const stateAsCity = (job: Job) => (job.countryCode === "US" && /^[A-Z]{2}$/.test(job.city) ? job.city : undefined);
+
+/** The job's city when it names one: not "Remote", the country, a placeholder like "_", or a bare state code. */
+const realCity = (job: Job) =>
+  Boolean(job.city) && job.city !== "Remote" && job.city !== job.country && /\p{L}{2}/u.test(job.city) && !stateAsCity(job);
 
 /** schema.org JobPosting, so search engines (Google for Jobs) can list the job. Matches what the page shows.
  *  validThrough is a rolling window: 30 days past our last check of the employer's site (jobs are re-checked daily,
@@ -177,11 +176,12 @@ function jobPostingLd(job: Job, text: string, state: string | undefined) {
       : {
           jobLocation: {
             "@type": "Place",
-            // Without a known city, `city` holds the country name; leave the locality out then.
+            // Without a known city, `city` holds the country name; the locality is left out then, and when the
+            // employer gave only a placeholder ("_") or a state code ("NC") as the city.
             address: {
               "@type": "PostalAddress",
-              ...(job.city && job.city !== "Remote" && job.city !== job.country && { addressLocality: job.city }),
-              ...(state && { addressRegion: state }),
+              ...(realCity(job) && { addressLocality: job.city }),
+              ...((state ?? stateAsCity(job)) && { addressRegion: state ?? stateAsCity(job) }),
               addressCountry: country ?? job.country,
             },
           },
@@ -370,10 +370,9 @@ async function JobBody({ params }: { params: PageProps<"/jobs/[id]">["params"] }
 }
 
 async function SimilarJobs({ job }: { job: Job }) {
-  // Ranking can take seconds when the database is busy, and the page isn't finished until this arrives: a crawler
-  // waiting on it crawls fewer pages. Past 2.5 seconds the page ends without the list (the search still finishes and
-  // is cached for the next visit).
-  const similar = await Promise.race([similarTo(job).catch((): never[] => []), new Promise<never[]>((done) => setTimeout(() => done([]), 2500))]);
+  // The page isn't finished until this arrives, and a crawler waiting on it crawls fewer pages: the lookup is
+  // index-only (milliseconds), and past one second the page ends without the list anyway.
+  const similar = await Promise.race([similarJobs(job).catch((): never[] => []), new Promise<never[]>((done) => setTimeout(() => done([]), 1000))]);
   if (!similar.length) return null;
   return (
     <section aria-labelledby="similar" className="mt-16">
