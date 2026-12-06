@@ -75,7 +75,11 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--grace-hours", type=float, default=12, help="keep companies refreshed this recently even if unlisted")
     f.add_argument("--stale-days", type=float, default=3, help="close open jobs no successful run has seen in this many days")
 
-    for s in (d, h, r, f):
+    g = sub.add_parser("google-index", help="tell Google about new and closed job pages (Indexing API, db/063)")
+    g.add_argument("--budget", type=int, default=200, help="notices to send (Google allows 200 a day by default)")
+    g.add_argument("--dry-run", action="store_true", help="show what would be sent, send nothing")
+
+    for s in (d, h, r, f, g):
         s.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(message)s")
@@ -86,6 +90,15 @@ def main(argv: list[str] | None = None) -> int:
     if os.environ.get("GITHUB_ACTIONS") == "true" and args.cmd in ("run", "finalize") and not os.environ.get("DATABASE_URL", "").strip():
         print("DATABASE_URL is empty: set the repository secret DATABASE_URL (Settings > Secrets and variables > Actions).", file=sys.stderr)
         return 2
+
+    if args.cmd == "google-index":
+        from .google_index import run as google_index
+
+        dsn = os.environ.get("DATABASE_URL", "").strip()
+        if not dsn:
+            print("DATABASE_URL is empty", file=sys.stderr)
+            return 2
+        return google_index(dsn, args.budget, args.dry_run)
 
     if args.cmd == "harvest":
         from .harvest import add_candidates, adzuna_employers
