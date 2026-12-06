@@ -169,6 +169,38 @@ const sections: LegalSection[] = [
     body: <p>Rolearch links to employers&rsquo; sites, courses and other resources we don&rsquo;t control. Their own terms and privacy policies apply there.</p>,
   },
   {
+    id: "plans",
+    title: "Paid plans",
+    body: (
+      <>
+        <p>
+          Rolearch has a Free plan and paid plans (Pro and Premium) that add more of the AI features. What each plan includes, its monthly limits and its
+          price are on the{" "}
+          <Link href="/pricing" className={link}>
+            pricing page
+          </Link>
+          .
+        </p>
+        <Points
+          items={[
+            "Paid plans are billed monthly in advance and renew automatically until you cancel. Sales tax or VAT may be added depending on where you live.",
+            "Payments are processed by our payment partner, which may act as the seller of record and appear on your card statement.",
+            "You can cancel at any time; your plan stays active until the end of the month you've paid for, then your account moves to Free.",
+            "Monthly limits reset at the start of each billing month and don't carry over.",
+            "If we change a plan's price, we'll tell you at least 30 days before it applies to you, and you can cancel before then.",
+          ]}
+        />
+        <p>
+          Refunds follow our{" "}
+          <Link href="/refunds" className={link}>
+            Refund Policy
+          </Link>
+          . Applying to jobs is always free, whatever your plan.
+        </p>
+      </>
+    ),
+  },
+  {
     id: "ending",
     title: "Ending your account",
     body: (
@@ -208,7 +240,7 @@ export default function TermsPage() {
   return (
     <LegalPage
       title="Terms of Service"
-      updated="October 20, 2026"
+      updated="December 6, 2026"
       summary={[
         "Be 16 or older, give accurate details, and keep your account secure.",
         "Jobs link to employers' own pages; we check them but can't guarantee them.",
@@ -216,6 +248,7 @@ export default function TermsPage() {
         "You own your content; you let us host and show it to run the service.",
         "Match and ATS scores are estimates; only claim skills you really have.",
         "Companies post only real jobs: no fees, no discrimination, and applicant data used only for that hiring.",
+        "Paid plans renew monthly until you cancel; a first payment can be refunded within 7 days.",
         "Account emails come only from noreply@rolearch.com; we never ask for passwords or payment by email.",
         "No scraping, spam, fake accounts or abuse.",
       ]}

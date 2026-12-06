@@ -157,8 +157,8 @@ export async function getJobFeed(): Promise<JobFeed> {
  */
 async function openJobRecord(id: string): Promise<(Row & { description: string | null }) | null> {
   "use cache";
-  cacheLife("hours");
-  cacheTag("jobs");
+  cacheLife("days");
+  cacheTag("job-page", `job:${id}`);
   if (!URL || !KEY) throw new Error("no database");
   const res = await fetch(`${URL}/rest/v1/jobs?select=${COLUMNS},role_slug,description&id=eq.${encodeURIComponent(id)}&status=eq.open`, { headers: { apikey: KEY }, cache: "no-store" });
   if (!res.ok) throw new Error(`job lookup failed: ${res.status}`);
@@ -168,8 +168,8 @@ async function openJobRecord(id: string): Promise<(Row & { description: string |
 
 export async function getJob(id: string): Promise<Job | undefined> {
   "use cache";
-  cacheLife("hours");
-  cacheTag("jobs");
+  cacheLife("days");
+  cacheTag("job-page", `job:${id}`);
   if (!/^[\w.-]{1,160}$/.test(id)) return undefined;
   if (URL && KEY) {
     try {
@@ -191,8 +191,8 @@ export async function getJob(id: string): Promise<Job | undefined> {
  */
 export async function similarJobs(job: Job): Promise<JobLite[]> {
   "use cache";
-  cacheLife("hours");
-  cacheTag("jobs");
+  cacheLife("days");
+  cacheTag("job-page");
   if (!URL || !KEY) return [];
   const by = job.roleSlug
     ? `role_slug=eq.${encodeURIComponent(job.roleSlug)}`
@@ -380,8 +380,8 @@ export async function jobCategories(): Promise<{ category: string; n: number }[]
  */
 export async function getJobText(id: string): Promise<string> {
   "use cache";
-  cacheLife("hours");
-  cacheTag("jobs");
+  cacheLife("days");
+  cacheTag("job-page", `job:${id}`);
   if (!/^[\w.-]{1,160}$/.test(id)) return "";
   // An open job's description comes with the job itself (one request, shared with its page).
   const open = URL && KEY ? await openJobRecord(id).catch(() => undefined) : undefined;

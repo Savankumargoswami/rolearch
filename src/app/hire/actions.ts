@@ -119,6 +119,7 @@ export async function setJobStatus(jobId: string, status: "open" | "closed"): Pr
   const { error } = await c.db.rpc("set_job_status", { p_job: jobId, p_status: status });
   if (error) return { ok: false, message: t("hire.errSave") };
   updateTag("jobs");
+  updateTag(`job:${jobId}`);
   revalidatePath("/hire");
   revalidatePath(`/hire/jobs/${jobId}`);
   return { ok: true };
@@ -157,6 +158,7 @@ export async function removeFeed(id: string): Promise<HireResult> {
   const { error } = await c.db.rpc("remove_employer_feed", { p_id: id });
   if (error) return { ok: false, message: t("hire.errSave") };
   updateTag("jobs");
+  updateTag("job-page");
   revalidatePath("/hire");
   return { ok: true };
 }

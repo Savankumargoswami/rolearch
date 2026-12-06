@@ -16,6 +16,7 @@ export function SiteFooter() {
           <ul className="mt-3 space-y-2 text-muted">
             <li><Link className="hover:text-ink" href="/jobs">{t("nav.jobs")}</Link></li>
             <li><Link className="hover:text-ink" href="/features">Features</Link></li>
+            <li><Link className="hover:text-ink" href="/pricing">Pricing</Link></li>
             <li><Link className="hover:text-ink" href="/ats">{t("nav.ats")}</Link></li>
             <li><Link className="hover:text-ink" href="/extension">Chrome extension</Link></li>
             <li><Link className="hover:text-ink" href="/students">For students and advisors</Link></li>
@@ -38,6 +39,7 @@ export function SiteFooter() {
             <li><a className="hover:text-ink" href="mailto:admin@rolearch.com">{t("footer.contact")}</a></li>
             <li><Link className="hover:text-ink" href="/privacy">{t("footer.privacy")}</Link></li>
             <li><Link className="hover:text-ink" href="/terms">{t("footer.terms")}</Link></li>
+            <li><Link className="hover:text-ink" href="/refunds">Refund policy</Link></li>
           </ul>
         </div>
       </div>

@@ -13,7 +13,7 @@ export function GET() {
     "",
     "> Rolearch (www.rolearch.com) is a career intelligence and job application platform: understand your fit before you apply. It gives job seekers a reasoned job-fit report with evidence instead of a single keyword score, evidence-based resume tailoring and cover letters, proctored skill tests with verified badges in 37 skills, jobs ranked by fit, career roadmaps, an AI application manager and interview preparation. Employers post jobs and review applicants ranked by evidence-based fit, with their skill-test results.",
     "",
-    "Rolearch is built first for experienced professionals changing careers, for example engineers moving into analytics, operations or business roles. It is free for job seekers.",
+    `Rolearch is built first for experienced professionals changing careers, for example engineers moving into analytics, operations or business roles. Job search, job pages and fit checks are free for job seekers; Pro ($19.99/month) and Premium ($29.99/month) add more AI tools: ${base}/pricing`,
     "",
     section("For job seekers", CANDIDATE_FEATURES),
     section("For employers", EMPLOYER_FEATURES),
