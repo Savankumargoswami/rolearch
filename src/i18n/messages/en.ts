@@ -36,6 +36,7 @@ const en = {
     guides: "Career-change guides",
     blog: "Blog",
     features: "All features",
+    pricing: "Pricing",
   },
   hero: {
     title: "Your skills. Your next opportunity.",

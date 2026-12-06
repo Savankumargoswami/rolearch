@@ -187,6 +187,7 @@ const sections: LegalSection[] = [
             "Payments are processed by our payment partner, which may act as the seller of record and appear on your card statement.",
             "You can cancel at any time; your plan stays active until the end of the month you've paid for, then your account moves to Free.",
             "Monthly limits reset at the start of each billing month and don't carry over.",
+            "Fair use: \"unlimited\" means unlimited for one person's own job search. A plan is for one person and can't be shared or resold. If an account's use looks automated, shared, or far beyond a personal job search (for example, more than about 500 tailored resumes or cover letters in a month), we may slow or limit that use; we'll tell you first, and you can cancel and ask for a refund of that month if this happens.",
             "If we change a plan's price, we'll tell you at least 30 days before it applies to you, and you can cancel before then.",
           ]}
         />

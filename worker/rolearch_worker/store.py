@@ -293,9 +293,12 @@ class PostgresStore:
         self.conn.commit()
         return n
 
-    def close_stale(self, days: float, throttled_days: float = 14) -> int:
+    def close_stale(self, days: float, throttled_days: float = 14, untried_days: float = 21) -> int:
         """Close open jobs no successful run has seen in `days`. A board that keeps failing (blocked, changed, gone)
         would otherwise list jobs nobody can confirm are still open.
+        Only boards we actually tried since the job was last seen count: a board the run never reached (its shard ran
+        out of time) says nothing about its jobs, so they wait up to `untried_days`. In early December 2026 shards hit
+        their 5-hour limit and about 560,000 jobs at 3,250 boards that were never tried would have been closed.
         A board that is throttling us ("429 Too Many Requests") or was read only partly gets `throttled_days`
         instead: its jobs went unseen because of how we read it, not because they closed. On 27 Nov 2026 the 3-day
         rule closed 285,000 Workday jobs at 626 employers that were rate-limiting the crawler."""
@@ -307,8 +310,11 @@ class PostgresStore:
                 # the board was read fine but our database failed to save it: not the board's fault
                 "and company_key not in (select key from companies where last_error like 'save failed%%' or last_error like 'store failed%%') "
                 "and (last_seen_at < now() - make_interval(secs => %s) "
-                "     or company_key not in (select key from companies where last_error like '%%429%%' or last_error like 'partial read%%'))",
-                (days * 86400, throttled_days * 86400),
+                "     or exists (select 1 from companies c where c.key = jobs.company_key "
+                "                and c.last_run_at > jobs.last_seen_at + interval '1 hour' "
+                "                and (jobs.last_seen_at < now() - make_interval(secs => %s) "
+                "                     or not (coalesce(c.last_error, '') like '%%429%%' or coalesce(c.last_error, '') like 'partial read%%'))))",
+                (days * 86400, untried_days * 86400, throttled_days * 86400),
             )
             n = cur.rowcount
         self.conn.commit()

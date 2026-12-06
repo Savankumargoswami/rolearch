@@ -3,8 +3,8 @@
 
 export type PlanId = "free" | "pro" | "premium";
 
-/** A feature's allowance on one plan: true (included, no monthly limit), false (not included), or a monthly limit. */
-export type Allowance = boolean | number;
+/** A feature's allowance on one plan: true (included), false (not included), "unlimited" (no monthly limit), or a monthly limit. */
+export type Allowance = boolean | number | "unlimited";
 
 export type Plan = {
   id: PlanId;
@@ -27,14 +27,14 @@ export const PLANS: Plan[] = [
     name: "Pro",
     price: 19.99,
     blurb: "For an active job search: check and tailor for every application.",
-    highlights: ["Unlimited ATS checks and job-fit reports", "40 tailored resumes a month", "20 cover letters a month", "3 skill badge tests a month"],
+    highlights: ["Unlimited ATS checks and job-fit reports", "150 tailored resumes a month", "150 cover letters a month", "3 skill badge tests a month"],
   },
   {
     id: "premium",
     name: "Premium",
     price: 29.99,
     blurb: "For a serious career move: prepare, prove your skills and apply at volume.",
-    highlights: ["Everything in Pro", "150 tailored resumes a month", "100 cover letters a month", "Interview preparation for any job", "Unlimited skill badge tests"],
+    highlights: ["Everything in Pro, with no monthly limits", "Unlimited tailored resumes", "Unlimited cover letters", "Interview preparation for any job", "Unlimited skill badge tests"],
   },
 ];
 
@@ -44,10 +44,10 @@ export const FEATURE_ROWS: { label: string; note?: string; free: Allowance; pro:
   { label: "Career roadmaps and career-change paths", free: true, pro: true, premium: true },
   { label: "Application tracker", free: true, pro: true, premium: true },
   { label: "Chrome and Edge extension", free: true, pro: true, premium: true },
-  { label: "ATS checks and job-fit reports", free: 5, pro: true, premium: true },
-  { label: "Tailored resumes", note: "Rewrites only from what your resume shows; never invents skills", free: 1, pro: 40, premium: 150 },
-  { label: "Cover letters", free: false, pro: 20, premium: 100 },
-  { label: "Skill badge tests", note: "Proctored tests with a badge employers can verify", free: 1, pro: 3, premium: true },
+  { label: "ATS checks and job-fit reports", free: 5, pro: "unlimited", premium: "unlimited" },
+  { label: "Tailored resumes", note: "Rewrites only from what your resume shows; never invents skills", free: 1, pro: 150, premium: "unlimited" },
+  { label: "Cover letters", free: false, pro: 150, premium: "unlimited" },
+  { label: "Skill badge tests", note: "Proctored tests with a badge employers can verify", free: 1, pro: 3, premium: "unlimited" },
   { label: "Interview preparation", free: false, pro: false, premium: true },
 ];
 

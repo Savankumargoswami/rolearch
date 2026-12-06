@@ -16,6 +16,7 @@ const common: MenuItem[] = [
   { href: "/guides", label: t("nav.guides"), icon: "guides" },
   { href: "/blog", label: t("nav.blog"), icon: "blog" },
   { href: "/features", label: t("nav.features"), icon: "features" },
+  { href: "/pricing", label: t("nav.pricing"), icon: "pricing" },
 ];
 
 /** Shown to visitors who aren't signed in, and as the placeholder while the session is read. */

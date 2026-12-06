@@ -70,7 +70,12 @@ export default function PricingPage() {
         ))}
       </ul>
       <p className="mt-4 text-sm text-muted">
-        Prices in US dollars, billed monthly. Sales tax or VAT may be added at checkout. Cancel anytime.{" "}
+        Prices in US dollars, billed monthly. Sales tax or VAT may be added at checkout. Cancel anytime. Unlimited is for one person&rsquo;s own job
+        search, under our{" "}
+        <Link href="/terms#plans" className="underline underline-offset-4 hover:text-ink">
+          fair use terms
+        </Link>
+        .{" "}
         <Link href="/refunds" className="underline underline-offset-4 hover:text-ink">
           Refund policy
         </Link>
@@ -201,6 +206,8 @@ function Cell({ v }: { v: Allowance }) {
           <Minus aria-hidden="true" className="mx-auto size-5 text-muted" />
           <span className="sr-only">Not included</span>
         </>
+      ) : v === "unlimited" ? (
+        "Unlimited"
       ) : (
         v
       )}
