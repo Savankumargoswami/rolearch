@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import random
 import time
 import json
@@ -14,8 +15,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .http import Fetcher
-from .models import Company
+from .models import Company, OutOfTime
 from .normalize import normalize
+from .sources import workday
 from .sources import AGGREGATORS, PROBE_ORDER, SOURCES
 from .store import DROP_GUARD, Store
 
@@ -23,6 +25,15 @@ log = logging.getLogger(__name__)
 
 LINK_CHECKS = 6  # sampled at random: the first postings are often tests or just-closed roles
 AGGREGATOR_EVERY_HOURS = 20
+# Boards a shard had no time for. They aren't recorded, so the board keeps its old last_run_at: the next run reads it
+# first (oldest first), and close_stale doesn't count it as tried.
+LEFT_FOR_NEXT_RUN = "skipped: shard ran out of time; read first next run"
+STOPPED = "stopped: shard ran out of time mid-read; read first next run"
+STOP_GRACE = 300  # seconds after stop_minutes before boards still running are stopped
+
+
+def left_over(r: Result) -> bool:
+    return r.error in (LEFT_FOR_NEXT_RUN, STOPPED)
 
 
 async def link_dead(http: Fetcher, url: str) -> bool:
@@ -64,6 +75,9 @@ async def pull_one(http: Fetcher, store: Store, company: Company) -> Result:
         return res
     try:
         raws = await source(http, company)
+    except OutOfTime:
+        res.error = LEFT_FOR_NEXT_RUN
+        return res
     except Exception as e:  # one broken board never stops the run
         res.error = f"{type(e).__name__}: {e}"[:300]
         store.record_error(company, res.error)
@@ -111,12 +125,32 @@ async def pull_one(http: Fetcher, store: Store, company: Company) -> Result:
     return res
 
 
-async def pull_all(companies: list[Company], store: Store, concurrency: int = 8) -> list[Result]:
+async def pull_all(
+    companies: list[Company],
+    store: Store,
+    concurrency: int = 8,
+    start_minutes: float | None = None,
+    stop_minutes: float | None = None,
+    workday_boards: int | None = None,
+) -> list[Result]:
+    """Reads the boards in the order given, `concurrency` at a time.
+
+    start_minutes: no board starts after this. stop_minutes: Workday boards being read keep what they have so far,
+    and 5 minutes later anything still running is stopped, so the shard ends well inside GitHub's time limit instead
+    of being killed. workday_boards: most Workday boards read at once; Workday answers "too many requests" and waits
+    out cool-downs, so without a cap its boards fill every slot and the shard's other boards wait for hours.
+    """
     sem = asyncio.Semaphore(concurrency)
+    wd = asyncio.Semaphore(workday_boards) if workday_boards else None
+    t_start = time.monotonic()
+    workday.STOP_AT = t_start + stop_minutes * 60 if stop_minutes is not None else None
     async with Fetcher() as http:
 
         async def task(c: Company) -> Result:
-            async with sem:
+            gate = wd if wd is not None and c.ats == "workday" else contextlib.nullcontext()
+            async with gate, sem:
+                if start_minutes is not None and time.monotonic() - t_start > start_minutes * 60:
+                    return Result(c, error=LEFT_FOR_NEXT_RUN)
                 t0 = time.monotonic()
                 try:
                     r = await pull_one(http, store, c)
@@ -132,7 +166,16 @@ async def pull_all(companies: list[Company], store: Store, concurrency: int = 8)
                 log.info("%-28s %-15s %s [%ds]", c.name[:28], c.ats, status, time.monotonic() - t0)
                 return r
 
-        return await asyncio.gather(*(task(c) for c in companies))
+        tasks = [asyncio.ensure_future(task(c)) for c in companies]
+        timeout = None if stop_minutes is None else max(0.0, t_start + stop_minutes * 60 + STOP_GRACE - time.monotonic())
+        await asyncio.wait(tasks, timeout=timeout)
+        late = [t for t in tasks if not t.done()]
+        for t in late:
+            t.cancel()  # saves are synchronous, so a board is stopped while reading, never halfway through saving
+        if late:
+            await asyncio.gather(*late, return_exceptions=True)
+            log.info("%d board(s) stopped or not started: shard time is up", len(late))
+        return [t.result() if not t.cancelled() else Result(c, error=STOPPED) for t, c in zip(tasks, companies)]
 
 
 async def probe(http: Fetcher, name: str, country: str, slugs: list[str], careers_url: str) -> Company | None:

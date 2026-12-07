@@ -57,7 +57,11 @@ jobs:
     # Runs on every schedule; on Mondays it waits for discovery (and still runs if discovery failed).
     if: ${{ always() && needs.discover.result != 'cancelled' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    # Each shard starts no board after 85 minutes and wraps up by about 105 (worker --start/--stop-minutes), so the
+    # 4 waves of 6 shards finish inside the 8 hours between runs. From 30 Nov 2026 Workday cool-downs ran shards into
+    # the old 5-hour limit: runs took 20h+, queued runs were cancelled and 3,000+ boards went unread for a week.
+    # Boards a shard has no time for are read first next run (oldest first).
+    timeout-minutes: 130
     strategy:
       fail-fast: false
       # 6 at a time: 12 overloaded the database (it restarted mid-run on 17 Nov 2026 and killed every shard).
@@ -84,7 +88,7 @@ jobs:
           cache-dependency-path: worker/requirements.txt
       - run: pip install -r requirements.txt
       - name: Refresh jobs (shard ${{ matrix.shard }} of 24)
-        run: python -m rolearch_worker run --feed - --concurrency 12 --shard ${{ matrix.shard }}/24
+        run: python -m rolearch_worker run --feed - --concurrency 12 --shard ${{ matrix.shard }}/24 --start-minutes 85 --stop-minutes 100 --workday-boards 3
 
   finalize:
     needs: refresh

@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import companies as company_file, shards
-from .run import discover, export_feed, pull_all
+from .run import discover, export_feed, left_over, pull_all
 from .store import JsonStore, open_store
 
 HERE = Path(__file__).resolve().parent.parent
@@ -68,6 +68,9 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--only", help="run companies whose name or token contains this text")
     r.add_argument("--concurrency", type=int, default=8)
     r.add_argument("--shard", help='run one slice of the list, "i/n" (e.g. "0/8"); slices are stable as the list grows')
+    r.add_argument("--start-minutes", type=float, help="start no board after this many minutes (the rest go first next run)")
+    r.add_argument("--stop-minutes", type=float, help="wrap up boards still being read after this many minutes")
+    r.add_argument("--workday-boards", type=int, help="most Workday boards read at once (default: no separate limit)")
 
     f = sub.add_parser("finalize", help="after sharded runs: close jobs of companies no longer listed, refresh site totals")
     f.add_argument("--companies", type=Path, default=DEFAULTS["companies"])
@@ -169,13 +172,23 @@ def main(argv: list[str] | None = None) -> int:
             i, n = (int(x) for x in args.shard.split("/"))
             feeds = [c for c in feeds if int(hashlib.sha1(c.key.encode()).hexdigest(), 16) % n == i]
         companies = companies + feeds
+    # Oldest read first: when a shard runs out of time, the boards it didn't reach lead the next run, so no board
+    # goes unread for days (from 30 Nov 2026, shards cut off by the time limit left 3,000+ boards unread for a week).
+    if hasattr(store, "last_run_times"):
+        try:
+            last = store.last_run_times()
+            never = datetime.min.replace(tzinfo=timezone.utc)
+            companies.sort(key=lambda c: last.get(c.key) or never)
+        except Exception as e:
+            getattr(store, "recover", lambda: None)()
+            print(f"boards not sorted by last read: {e}", file=sys.stderr)
     started = time.monotonic()
     run_start = datetime.now(timezone.utc)
     try:
-        results = asyncio.run(pull_all(companies, store, args.concurrency))
+        results = asyncio.run(pull_all(companies, store, args.concurrency, args.start_minutes, args.stop_minutes, args.workday_boards))
         if hasattr(store, "record_feed"):
             for r in results:
-                if r.company.ats == "feed":
+                if r.company.ats == "feed" and not left_over(r):
                     store.record_feed(r.company, r.total, r.error)
         # Only the full, default list is authoritative; a subset run must not close other companies' jobs.
         full_run = not args.only and not getattr(args, "shard", None) and args.companies == DEFAULTS["companies"]
@@ -191,11 +204,14 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         store.close()
 
+    later = [r for r in results if left_over(r)]
+    results = [r for r in results if not left_over(r)]
     ok = [r for r in results if not r.error]
     errors = [r for r in results if r.error]
     print(
         f"\n{len(ok)}/{len(results)} boards ok in {time.monotonic() - started:.0f}s · "
-        f"{sum(r.total for r in ok)} jobs ({sum(r.launch for r in ok)} data/ML) · "
+        + (f"{len(later)} left for the next run (out of time) · " if later else "")
+        + f"{sum(r.total for r in ok)} jobs ({sum(r.launch for r in ok)} data/ML) · "
         f"+{sum(r.added for r in ok)} new · {sum(r.closed for r in ok)} closed"
         + (f" · {feed_count} written to {args.feed}" if feed_count is not None else "")
         + (f" · {retired} jobs closed from companies removed from the list" if retired else "")
@@ -203,7 +219,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     for r in errors:
         print(f"  ! {r.company.name} ({r.company.ats}:{r.company.token}): {r.error}")
-    if len(errors) == len(results):
+    if results and len(errors) == len(results):
         return 2
     # A board that can't be read is routine; failing to *save* is a database problem. Flag the run (non-zero exit, so
     # the scheduled job shows red) when saves fail for 3+ boards or 5%+ of them, not for a single slow company.

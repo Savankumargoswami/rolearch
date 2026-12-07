@@ -39,16 +39,25 @@ export const PLANS: Plan[] = [
 ];
 
 /** The comparison table: each row's allowance on Free, Pro and Premium. Numbers are per month. */
-export const FEATURE_ROWS: { label: string; note?: string; free: Allowance; pro: Allowance; premium: Allowance }[] = [
+/** A feature whose use is limited by plan, and checked where it runs (src/lib/billing.ts). */
+export type Metered = "ats" | "tailor" | "letter" | "badge" | "prep";
+
+export const FEATURE_ROWS: { key?: Metered; label: string; note?: string; free: Allowance; pro: Allowance; premium: Allowance }[] = [
   { label: "Job search, job pages and job alerts", free: true, pro: true, premium: true },
   { label: "Career roadmaps and career-change paths", free: true, pro: true, premium: true },
   { label: "Application tracker", free: true, pro: true, premium: true },
   { label: "Chrome and Edge extension", free: true, pro: true, premium: true },
-  { label: "ATS checks and job-fit reports", free: 5, pro: "unlimited", premium: "unlimited" },
-  { label: "Tailored resumes", note: "Rewrites only from what your resume shows; never invents skills", free: 1, pro: 150, premium: "unlimited" },
-  { label: "Cover letters", free: false, pro: 150, premium: "unlimited" },
-  { label: "Skill badge tests", note: "Proctored tests with a badge employers can verify", free: 1, pro: 3, premium: "unlimited" },
-  { label: "Interview preparation", free: false, pro: false, premium: true },
+  { key: "ats", label: "ATS checks and job-fit reports", free: 5, pro: "unlimited", premium: "unlimited" },
+  { key: "tailor", label: "Tailored resumes", note: "Rewrites only from what your resume shows; never invents skills", free: 1, pro: 150, premium: "unlimited" },
+  { key: "letter", label: "Cover letters", free: false, pro: 150, premium: "unlimited" },
+  { key: "badge", label: "Skill badge tests", note: "Proctored tests with a badge employers can verify", free: 1, pro: 3, premium: "unlimited" },
+  { key: "prep", label: "Interview preparation", free: false, pro: false, premium: true },
 ];
 
 export const usd = (n: number) => (n === 0 ? "$0" : `$${n.toFixed(2)}`);
+
+/** A plan's monthly limit for a feature: a number, Infinity for no limit, 0 when the plan doesn't include it. */
+export function limitOf(plan: PlanId, key: Metered): number {
+  const v = FEATURE_ROWS.find((r) => r.key === key)?.[plan];
+  return v === true || v === "unlimited" ? Infinity : v === false || v === undefined ? 0 : v;
+}

@@ -32,6 +32,7 @@ const en = {
     talent: "Talent search",
     gaps: "Career roadmap",
     versions: "Resume versions",
+    billing: "Plan and billing",
     privacy: "Settings and privacy",
     guides: "Career-change guides",
     blog: "Blog",

@@ -23,6 +23,7 @@ import { signShare } from "@/lib/share-card";
 import { SKILLS } from "@/lib/skill-tests";
 import { looksLikeDocument } from "@/lib/file-check";
 import { allow } from "@/lib/rate-limit";
+import { countPlanUse } from "@/lib/billing";
 import { band, track } from "@/lib/events";
 import { systemFromUrl } from "@/lib/ats-system";
 import { keepOriginal, unsupported, workEvidence } from "@/lib/tailor-evidence";
@@ -163,12 +164,15 @@ async function fitFor(found: Extract<Found, { job: unknown }>, resume: AtsDoc, s
 
 /** Scores the signed-in member's saved profile against a job. */
 async function checkProfileInner(target: AtsTarget, phone: string): Promise<Checked> {
-  if (!(await signedIn())) return { ok: false, message: t("profile.errSignedOut") };
+  const checker = await signedIn();
+  if (!checker) return { ok: false, message: t("profile.errSignedOut") };
   const found = await jobFor(target);
   if ("error" in found) return { ok: false, message: found.error };
   const account = await loadAccount();
   const resume = fromProfile(account.profile);
   if (resume.resume.experience.length + resume.resume.skills.length === 0) return { ok: false, message: t("ats.errEmptyProfile") };
+  const gate = await countPlanUse(checker.id, "ats");
+  if (!gate.ok) return gate;
   const contact = sanitizeContact({ email: account.email, phone });
   const report = scoreAts(found.job, resume, contact);
   const screening = screeningFor(found, resume);
@@ -187,6 +191,8 @@ async function checkUploadInner(target: AtsTarget, form: FormData): Promise<Chec
   const bytes = Buffer.from(await upload.arrayBuffer());
   if (!looksLikeDocument(bytes, kind)) return { ok: false, message: t("profile.errUnreadable") };
   if (!(await allow(reader.id, "read"))) return { ok: false, message: t("ats.errLimit") };
+  const gate = await countPlanUse(reader.id, "ats");
+  if (!gate.ok) return gate;
   const [found, read, facts] = await Promise.all([jobFor(target), readResume({ bytes, kind }), kind === "docx" ? docxFacts(bytes) : Promise.resolve(null)]);
   if ("error" in found) return { ok: false, message: found.error };
   await track(reader.id, "resume_uploaded", { file_type: kind, parse_status: "error" in read ? read.error : "ok" });
@@ -217,6 +223,8 @@ async function optimizeForJobInner(
   const tailorer = await signedIn();
   if (!tailorer) return { ok: false, message: t("profile.errSignedOut") };
   if (!(await allow(tailorer.id, "tailor"))) return { ok: false, message: t("ats.errLimit") };
+  const gate = await countPlanUse(tailorer.id, "tailor");
+  if (!gate.ok) return gate;
   const started = Date.now();
   const parsed = fitted(resume);
   if (!parsed) return { ok: false, message: t("profile.errInvalid") };
@@ -302,6 +310,8 @@ async function coverLetterInner(target: AtsTarget, resume: AtsDoc, contact: Cont
   const writer = await signedIn();
   if (!writer) return { ok: false, message: t("profile.errSignedOut") };
   if (!(await allow(writer.id, "letter"))) return { ok: false, message: t("ats.errLimit") };
+  const gate = await countPlanUse(writer.id, "letter");
+  if (!gate.ok) return gate;
   const parsed = fitted(resume);
   if (!parsed) return { ok: false, message: t("profile.errInvalid") };
   const found = await jobFor(target);
