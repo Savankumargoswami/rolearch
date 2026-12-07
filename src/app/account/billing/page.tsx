@@ -4,9 +4,12 @@ import { Suspense } from "react";
 import { membership, nextReset, paymentsOpen, usage } from "@/lib/billing";
 import { limitOf, PLANS, usd, type Metered } from "@/lib/plans";
 import { requireMember } from "@/lib/require-member";
-import { BillingActions, Activating } from "./billing-actions";
+import { BillingActions, Activating, Welcome } from "./billing-actions";
 
-export const metadata: Metadata = { title: "Plan and billing", robots: { index: false } };
+export const metadata: Metadata = {
+  title: "Plan and billing",
+  robots: { index: false },
+};
 
 const ROWS: { key: Exclude<Metered, "prep">; label: string }[] = [
   { key: "ats", label: "ATS checks and job-fit reports" },
@@ -15,7 +18,13 @@ const ROWS: { key: Exclude<Metered, "prep">; label: string }[] = [
   { key: "badge", label: "Skill badge tests" },
 ];
 
-const day = (iso: string | Date) => new Date(iso).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+const day = (iso: string | Date) =>
+  new Date(iso).toLocaleDateString("en-US", {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  });
 
 export default function BillingPage({ searchParams }: { searchParams: Promise<{ welcome?: string }> }) {
   return (
@@ -43,11 +52,7 @@ async function Billing({ searchParams }: { searchParams: Promise<{ welcome?: str
   return (
     <>
       {welcome && m.plan === "free" && <Activating />}
-      {welcome && m.plan !== "free" && (
-        <p role="status" className="mt-6 rounded-2xl bg-signal/15 p-4 font-medium">
-          Welcome to {plan.name}. Your new limits are on now.
-        </p>
-      )}
+      {welcome && m.plan !== "free" && <Welcome name={plan.name} />}
 
       <section aria-labelledby="plan-h" className="mt-6 rounded-3xl border border-line bg-surface p-6 sm:p-7">
         <p className="text-xs font-semibold tracking-[0.14em] text-muted uppercase">Your plan</p>
@@ -65,18 +70,21 @@ async function Billing({ searchParams }: { searchParams: Promise<{ welcome?: str
               {paymentsOpen ? "See Pro and Premium" : "See the plans"}
             </Link>
           ) : (
-            <BillingActions plan={m.plan} />
+            <BillingActions plan={m.plan} cancelled={Boolean(m.cancelAt)} />
           )}
         </div>
       </section>
 
       <section aria-labelledby="use-h" className="mt-6 rounded-3xl border border-line bg-surface p-6 sm:p-7">
-        <h2 id="use-h" className="font-display text-xl font-semibold">This month</h2>
+        <h2 id="use-h" className="font-display text-xl font-semibold">
+          This month
+        </h2>
         <p className="mt-1 text-sm text-muted">Resets on {day(nextReset(m))}.</p>
         <dl className="mt-4 divide-y divide-line">
           {ROWS.map((r) => {
             const limit = limitOf(m.plan, r.key);
-            const value = limit === 0 ? "Not included" : Number.isFinite(limit) ? `${Math.min(used[r.key], limit)} of ${limit}` : `${used[r.key]} used · no limit`;
+            const value =
+              limit === 0 ? "Not included" : Number.isFinite(limit) ? `${Math.min(used[r.key], limit)} of ${limit}` : `${used[r.key]} used · no limit`;
             return (
               <div key={r.key} className="flex items-baseline justify-between gap-4 py-3">
                 <dt>{r.label}</dt>
