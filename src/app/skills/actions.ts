@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { t } from "@/i18n";
+import { canStartBadge } from "@/lib/billing";
 import { loadViewer } from "@/lib/profile";
 import { callAssess, isLevel, isSkill } from "@/lib/skill-tests";
 import { createClient } from "@/lib/supabase/server";
@@ -20,6 +21,8 @@ export async function startSkillTest(skill: string, level: string): Promise<Star
   const viewer = await loadViewer();
   if (!viewer) return { ok: false, message: t("profile.errSignedOut") };
   if (!isSkill(skill) || !isLevel(level)) return { ok: false, message: t("skills.errGeneric") };
+  const gate = await canStartBadge(viewer.id, skill, level);
+  if (!gate.ok) return gate;
   const res = await callAssess("/start", { user_id: viewer.id, skill, level });
   if (!res.ok) {
     if (res.error === "cooldown" && typeof res.data?.retry_at === "string") return { ok: false, message: t("skills.errCooldown", { when: when(res.data.retry_at) }) };

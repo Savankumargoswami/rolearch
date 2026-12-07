@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 
 from ..http import Fetcher
-from ..models import Company, RawJob
+from ..models import Company, OutOfTime, RawJob
 from ..text import html_to_text
 
 PAGE = 20
@@ -35,6 +35,14 @@ _WORKDAY = asyncio.Semaphore(int(os.environ.get("WORKDAY_CONCURRENCY", "3")))
 _COOL = {"until": 0.0, "wait": 15.0}
 COOL_MAX = 300.0
 TRIES_429 = 5
+# Set by the run (time.monotonic() value): after it, boards being read stop paging and keep what they have (a partial
+# read, so the jobs not seen stay open), and no more descriptions are fetched. Workday's cool-downs once made a shard
+# run past GitHub's 5-hour limit, so it was killed with nothing saved and the boards after it were never read.
+STOP_AT: float | None = None
+
+
+def _out_of_time() -> bool:
+    return STOP_AT is not None and time.monotonic() > STOP_AT
 
 
 async def _call(make):
@@ -101,6 +109,11 @@ async def fetch(http: Fetcher, company: Company) -> list[RawJob]:
         """Pages through one search; returns its total and its filters (facets)."""
         offset, total, facet_list = 0, None, []
         while offset < CAP and len(found) < MAX_JOBS:
+            if _out_of_time():
+                if not found:
+                    raise OutOfTime()
+                company.partial = True
+                break
             try:
                 data = await page(facets, offset)
             except Exception:
@@ -186,7 +199,7 @@ async def fetch(http: Fetcher, company: Company) -> list[RawJob]:
         if job_id(company, raw) in described:
             raw.touch_only = True
             return raw
-        if budget <= 0:
+        if budget <= 0 or _out_of_time():
             return raw
         budget -= 1
         try:

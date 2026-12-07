@@ -2,6 +2,8 @@ import { ArrowRight, Check, Minus } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { breadcrumbs, JsonLd } from "@/components/json-ld";
+import { PlanButton } from "@/components/plan-button";
+import { paymentsOpen } from "@/lib/billing";
 import { FEATURE_ROWS, PLANS, usd, type Allowance, type Plan } from "@/lib/plans";
 
 export const metadata: Metadata = {
@@ -37,7 +39,7 @@ const FAQ = [
   },
 ];
 
-/** Plans and prices. Payments open soon: until then the paid plans say so instead of linking to a checkout. */
+/** Plans and prices. Paid plans open Paddle's checkout once payments are set up (src/lib/billing.ts); until then they say "Available soon". */
 export default function PricingPage() {
   return (
     <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 sm:py-14">
@@ -177,6 +179,11 @@ function PlanCard({ plan }: { plan: Plan }) {
           >
             Start free
           </Link>
+        ) : paymentsOpen ? (
+          <>
+            <PlanButton plan={plan.id === "premium" ? "premium" : "pro"} featured={featured} label={`Choose ${plan.name}`} />
+            <p className={`mt-2 text-center text-sm ${featured ? "text-[#dfe5ec]" : "text-muted"}`}>Cancel anytime. Secure checkout by Paddle.</p>
+          </>
         ) : (
           <>
             <span

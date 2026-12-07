@@ -320,6 +320,14 @@ class PostgresStore:
         self.conn.commit()
         return n
 
+    def last_run_times(self) -> dict[str, datetime]:
+        """When each board was last tried (companies.last_run_at), so a run can read the longest-waiting boards first."""
+        with self.conn.cursor() as cur:
+            cur.execute("select key, last_run_at from companies where last_run_at is not null")
+            out = {r[0]: r[1] for r in cur.fetchall()}
+        self.conn.commit()
+        return out
+
     def employer_feeds(self) -> list[Company]:
         """Feeds companies connected on Rolearch (db/023), as companies to read, named after the account."""
         try:

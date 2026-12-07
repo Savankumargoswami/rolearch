@@ -4,6 +4,10 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 
+class OutOfTime(Exception):
+    """A source stopped because the shard's time is up, before it read anything: the board is left for the next run."""
+
+
 @dataclass
 class Company:
     name: str

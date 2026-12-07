@@ -11,13 +11,13 @@ const securityHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-  { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()" },
+  { key: "Permissions-Policy", value: `camera=(self), microphone=(), geolocation=(), payment=(self "https://buy.paddle.com" "https://sandbox-buy.paddle.com"), usb=(), browsing-topics=()` },
   { key: "Cross-Origin-Opener-Policy", value: "same-origin-allow-popups" },
   // script-src: only this site's own scripts (Next.js page data is inline, so 'unsafe-inline' stays; per-request nonces
-  // would turn off page caching). No other origin and no eval. vercel.live is Vercel's preview toolbar.
+  // would turn off page caching). No eval. vercel.live is Vercel's preview toolbar; cdn.paddle.com is Paddle's checkout (billing).
   {
     key: "Content-Security-Policy",
-    value: "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; script-src 'self' 'unsafe-inline' https://vercel.live; upgrade-insecure-requests",
+    value: "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; script-src 'self' 'unsafe-inline' https://vercel.live https://cdn.paddle.com; upgrade-insecure-requests",
   },
 ];
 
