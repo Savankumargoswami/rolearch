@@ -59,6 +59,12 @@ class Geo(unittest.TestCase):
     def test_default_country(self):
         self.assertEqual(parse_location("Head Office", default_country="DE").country, "DE")
 
+    def test_georgia_state_vs_country(self):
+        self.assertEqual(parse_location("Atlanta, Georgia").country, "US")
+        self.assertEqual(parse_location("Remote, Georgia").country, "US")
+        self.assertEqual(parse_location("Tbilisi, Georgia").country, "GE")
+        self.assertEqual(parse_location("Remote - Georgia", default_country="GE").country, "GE")
+
     def test_remote_without_country_has_none(self):
         self.assertIsNone(parse_location("Remote", default_country="US").country)
 
@@ -285,6 +291,80 @@ class StoreAndGuard(unittest.TestCase):
             r = asyncio.run(pull_one(http, store, co))
             self.assertTrue(r.error)
             self.assertEqual(store.previous_count(co), 24)
+
+    def test_touched_jobs_with_same_title_stay_open(self):
+        # Sitemap boards keep stored jobs open with a "touch" that has no location; 30 stores' "Stocker" jobs
+        # must not collapse into one (and close the other 29).
+        from rolearch_worker.models import RawJob
+        from rolearch_worker.sources import SOURCES
+
+        co = Company("Mart", "US", "sitemap", "mart.example")
+        first = [RawJob(external_id=f"/job/{i}", title="Stocker", job_url=f"https://mart.example/job/{i}", apply_url=f"https://mart.example/job/{i}",
+                        location_text=f"Town {i}, TX") for i in range(30)]
+        touch = [RawJob(external_id=f"/job/{i}", title="Stocker", job_url=f"https://mart.example/job/{i}", apply_url=f"https://mart.example/job/{i}",
+                        touch_only=True) for i in range(30)]
+        batches = [first, touch]
+
+        async def fake(http, company):
+            return batches.pop(0)
+
+        old = SOURCES["sitemap"]
+        SOURCES["sitemap"] = fake
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                store = JsonStore(Path(d) / "s.json")
+                http = FakeHttp({})
+                r = asyncio.run(pull_one(http, store, co))
+                self.assertEqual(r.added, 30)
+                r = asyncio.run(pull_one(http, store, co))
+                self.assertEqual((r.total, r.closed), (30, 0))
+                self.assertEqual(store.previous_count(co), 30)
+        finally:
+            SOURCES["sitemap"] = old
+
+    def test_hireology_all_sites_reads_once_then_keeps_open(self):
+        # Every Hireology site from one board: the first run reads each site's jobs (each names its own employer),
+        # keeps the newest copy of a job posted twice, and later runs keep them open without calling the API again.
+        from rolearch_worker.sources import hireologyall as h
+
+        listed = [f"https://careers.hireology.com/{s}/{i}/description" for s, i in
+                  [("acme", 10), ("acme", 11), ("acme", 12), ("bestcare", 20), ("joestaffing", 30)]]
+
+        def job(i, site, title, org):
+            return {"id": i, "name": title, "status": "Open", "career_site_path": f"/{site}/{i}/description",
+                    "locations": [{"city": "Austin", "state": "TX"}], "organization": {"name": org}, "job_description": "<p>Do the work well.</p>"}
+
+        api = {"acme": [job(10, "acme", "Mechanic", "Acme Motors"), job(11, "acme", "Mechanic", "Acme Motors"),
+                        job(12, "acme", "General Application", "Acme Motors")],
+               "bestcare": [job(20, "bestcare", "Caregiver", "Best Care")]}
+        calls = []
+
+        async def fake_urls(http, start, keep=None, failed=None):
+            return listed
+
+        async def fake_jobs(http, site, limit=None):
+            calls.append(site)
+            return len(api.get(site, [])), api.get(site, [])
+
+        saved = h.job_urls, h.jobs, h._own_sites, h.MIN_LISTED
+        h.job_urls, h.jobs, h._own_sites, h.MIN_LISTED = fake_urls, fake_jobs, lambda: set(), 1
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                store = JsonStore(Path(d) / "s.json")
+                co = Company("Hireology", "US", "hireologyall", "all")
+                r = asyncio.run(pull_one(FakeHttp({}), store, co))
+                self.assertEqual(r.error, "")
+                self.assertEqual(sorted(calls), ["acme", "bestcare"])  # the staffing agency's site isn't read
+                self.assertEqual(r.added, 2)  # one Mechanic (the newest copy, 11) + Caregiver; no general application
+                urls = {j["jobUrl"]: j["company"] for j in store.open_jobs(launch_only=False, limit=10)}
+                self.assertEqual(urls, {"https://careers.hireology.com/acme/11/description": "Acme Motors",
+                                        "https://careers.hireology.com/bestcare/20/description": "Best Care"})
+                calls.clear()
+                r = asyncio.run(pull_one(FakeHttp({}), store, co))
+                # acme is checked again (its newest post is a skipped general application), but the old copy stays out
+                self.assertEqual((calls, r.total, r.added, r.closed), (["acme"], 2, 0, 0))
+        finally:
+            h.job_urls, h.jobs, h._own_sites, h.MIN_LISTED = saved
 
 
 if __name__ == "__main__":

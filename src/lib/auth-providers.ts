@@ -7,7 +7,7 @@ export type Providers = { google: boolean; github: boolean };
 /** Which social sign-ins are switched on in Supabase, so we never show a button that leads to an error. */
 export async function enabledProviders(): Promise<Providers> {
   "use cache";
-  cacheLife("minutes");
+  cacheLife("days");
   if (!supabaseUrl || !supabaseKey) return { google: false, github: false };
   try {
     const res = await fetch(`${supabaseUrl}/auth/v1/settings`, { headers: { apikey: supabaseKey }, cache: "no-store" });

@@ -9,10 +9,11 @@ import { CompanyLogo } from "@/components/company-logo";
 import { JobDescription } from "@/components/job-description";
 import { AtsPanel } from "@/components/ats-panel";
 import { HiringTeam } from "@/components/hiring-team";
+import { breadcrumbs, JsonLd } from "@/components/json-ld";
 import { JobRow } from "@/components/job-row";
 import { MatchRing } from "@/components/match-ring";
-import { ExternalApply, TrackButton } from "@/components/track-button";
-import { getJob, getJobFeed, getJobText, searchJobs } from "@/data/db";
+import { CountedLink, ExternalApply, TrackButton } from "@/components/track-button";
+import { getJob, getJobFeed, getJobText, jobIsGone, similarJobs } from "@/data/db";
 import { freeResources, hasResources } from "@/data/learning";
 import { FreeLearningCard } from "@/components/free-learning";
 import type { Job } from "@/data/types";
@@ -25,6 +26,7 @@ import type { Match, ReqStatus, Requirement } from "@/lib/match";
 import { loadViewer } from "@/lib/profile";
 import { matchProfile } from "@/lib/role-match";
 import { roadmapForTitle } from "@/lib/roadmaps";
+import { fitTitle, notARealJob } from "@/lib/seo-title";
 import { SKILLS } from "@/lib/skill-tests";
 import { createClient } from "@/lib/supabase/server";
 
@@ -40,17 +42,22 @@ export async function generateStaticParams() {
 export async function generateMetadata({ params }: PageProps<"/jobs/[id]">): Promise<Metadata> {
   const { id } = await params;
   const job = await getJob(id);
-  if (!job) return { robots: { index: false } };
+  if (!job) {
+    // Gone jobs answer 404 from the page itself (below); if the database couldn't be asked, the page stays, unindexed.
+    return { robots: { index: false } };
+  }
   const where = place(job);
   // Until a refresh stores the description, the page is a title and a line: too thin to index. db/028 keeps the same
   // jobs out of the sitemap; both pick the job up once its description arrives.
   const thin = (await getJobText(job.id)).trim().length < 300;
   // Job pages are public so search engines can list them; match, ATS check and tracking need an account.
+  const description = [job.summary, `${job.company} · ${where}.`, job.salary ? `${salaryRange(job.salary)}.` : ""].filter(Boolean).join(" ");
   return {
-    title: `${job.title} at ${job.company}`,
-    description: [job.summary, `${job.company} · ${where}.`, job.salary ? `${salaryRange(job.salary)}.` : ""].filter(Boolean).join(" "),
+    title: fitTitle(job.title, ` at ${job.company}`),
+    // A short summary leaves results with a fragment: say what the page offers too (Google shows about 155 characters).
+    description: description.length >= 110 ? description : `${description} See the skills this ${job.title} job asks for and check your resume against it, free.`,
     alternates: { canonical: `/jobs/${job.id}` },
-    ...(thin && { robots: { index: false, follow: true } }),
+    ...((thin || notARealJob(job.title)) && { robots: { index: false, follow: true } }),
   };
 }
 
@@ -67,16 +74,6 @@ async function RoadmapLink({ title }: { title: string }) {
       <span aria-hidden="true">→</span>
     </Link>
   );
-}
-
-/** Same kind of role: the title's core words, within the same category. */
-async function similarTo(job: Job) {
-  const words = job.title.replace(/\(.*?\)|[-–—|,].*$/g, " ").replace(/\b(senior|sr|junior|jr|staff|lead|principal|ii|iii|iv)\b\.?/gi, " ").trim().split(/\s+/).filter(Boolean);
-  // One generic word ("Associate", "Intern") matches 100,000+ jobs and is slow to rank: the newest jobs in the same
-  // category are just as relevant and fast.
-  const core = words.length > 1 ? words.slice(0, 3).join(" ") : "";
-  const { jobs } = await searchJobs({ q: core, cat: job.category ?? "all", where: "anywhere", remote: false, visa: false, pay: false, level: "any", sort: core ? "match" : "newest" }, 1, 4);
-  return jobs.filter((j) => j.id !== job.id).slice(0, 3);
 }
 
 const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -98,8 +95,8 @@ function descriptionHtml(text: string) {
 const POSTED_TYPES: Record<string, string> = { full_time: "FULL_TIME", part_time: "PART_TIME", contract: "CONTRACTOR", temporary: "TEMPORARY", internship: "INTERN" };
 const TYPE_WORDS: [string, RegExp][] = [
   ["INTERN", /\bintern(ship)?s?\b|\bco-?op\b/i],
-  ["PART_TIME", /\bpart[- ]time\b|\bP\/T\b/i],
-  ["FULL_TIME", /\bfull[- ]time\b|\bF\/T\b/i],
+  ["PART_TIME", /\bpart[- ]?time\b|\bP\/T\b|\bteilzeit\b|\btemps partiel\b/i],
+  ["FULL_TIME", /\bfull[- ]?time\b|\bF\/T\b|\b40 hours\b|\bvollzeit\b|\btemps plein\b/i],
   ["PER_DIEM", /\bper[- ]diem\b|\bPRN\b/],
   ["TEMPORARY", /\b(temporary|seasonal) (role|position|job|assignment|employee|worker)s?\b/i],
   ["CONTRACTOR", /\bcontract(-to-hire)? (role|position|job|assignment)\b|\b(1099|W-?2) contract\b/i],
@@ -117,8 +114,10 @@ function validThrough(job: Job): string | undefined {
 
 function employmentTypes(job: Job, text: string): string[] {
   if (job.source === "Rolearch") return [POSTED_TYPES[job.employment ?? ""] ?? "FULL_TIME"];
-  for (const words of [job.title, text.slice(0, 4000)]) {
-    const found = TYPE_WORDS.filter(([, re]) => re.test(words)).map(([type]) => type);
+  // The title first, then the whole description: "Full time" is often in a closing "Schedule:" or "Job type:" line.
+  // An internship says so in its title; a description's "our interns" or "internship program" is about other jobs.
+  for (const [words, types] of [[job.title, TYPE_WORDS], [text, TYPE_WORDS.filter(([type]) => type !== "INTERN")]] as const) {
+    const found = types.filter(([, re]) => re.test(words)).map(([type]) => type);
     if (found.length) return found;
   }
   return [];
@@ -139,6 +138,13 @@ async function usState(job: Job): Promise<string | undefined> {
   }
   return new Set(places.map(([st]) => st)).size === 1 ? places[0][0] : undefined;
 }
+
+/** A US job whose "city" is only its state's code ("NC"). */
+const stateAsCity = (job: Job) => (job.countryCode === "US" && /^[A-Z]{2}$/.test(job.city) ? job.city : undefined);
+
+/** The job's city when it names one: not "Remote", the country, a placeholder like "_", or a bare state code. */
+const realCity = (job: Job) =>
+  Boolean(job.city) && job.city !== "Remote" && job.city !== job.country && /\p{L}{2}/u.test(job.city) && !stateAsCity(job);
 
 /** schema.org JobPosting, so search engines (Google for Jobs) can list the job. Matches what the page shows.
  *  validThrough is a rolling window: 30 days past our last check of the employer's site (jobs are re-checked daily,
@@ -170,11 +176,12 @@ function jobPostingLd(job: Job, text: string, state: string | undefined) {
       : {
           jobLocation: {
             "@type": "Place",
-            // Without a known city, `city` holds the country name; leave the locality out then.
+            // Without a known city, `city` holds the country name; the locality is left out then, and when the
+            // employer gave only a placeholder ("_") or a state code ("NC") as the city.
             address: {
               "@type": "PostalAddress",
-              ...(job.city && job.city !== "Remote" && job.city !== job.country && { addressLocality: job.city }),
-              ...(state && { addressRegion: state }),
+              ...(realCity(job) && { addressLocality: job.city }),
+              ...((state ?? stateAsCity(job)) && { addressRegion: state ?? stateAsCity(job) }),
               addressCountry: country ?? job.country,
             },
           },
@@ -229,7 +236,10 @@ const viewerMatch = cache(async (id: string): Promise<ViewerMatch> => {
   return { signedIn: true, hasProfile, match: matchProfile({ title: job.title, skills: job.skills, years: job.years, description }, p, req), req, fit };
 });
 
-export default function JobPage({ params }: PageProps<"/jobs/[id]">) {
+export default async function JobPage({ params }: PageProps<"/jobs/[id]">) {
+  // A closed or unknown job answers a real 404 so search engines drop it; this runs before the page starts
+  // streaming (a notFound() inside the stream still answers 200). A failed lookup never counts as gone.
+  if (await jobIsGone((await params).id).catch(() => false)) notFound();
   return (
     <Suspense fallback={<div className="mx-auto h-[70vh] max-w-6xl animate-pulse px-4 pt-10 sm:px-6" aria-hidden="true" />}>
       <JobBody params={params} />
@@ -248,7 +258,8 @@ async function JobBody({ params }: { params: PageProps<"/jobs/[id]">["params"] }
       await db.rpc("record_job_view", { p_job: job.id });
     });
   }
-  const [similar, text, state] = await Promise.all([similarTo(job), getJobText(job.id), usState(job)]);
+  // Similar jobs stream in after the job itself: ranking them can take seconds, and search engines only need the job.
+  const [text, state] = await Promise.all([getJobText(job.id), usState(job)]);
   const where = place(job);
 
   return (
@@ -258,14 +269,16 @@ async function JobBody({ params }: { params: PageProps<"/jobs/[id]">["params"] }
       default="none"
     >
       <article className="mx-auto max-w-6xl px-4 pb-24 pt-6 sm:px-6 sm:pt-10">
-        {/* Search engines require a description, so jobs without one get no listing data. */}
-        {(text.trim() || job.summary.trim()) && (
+        {/* Search engines require a description, so jobs without one get no listing data; nor do talent-community sign-ups. */}
+        {(text.trim() || job.summary.trim()) && !notARealJob(job.title) && (
           <script
             type="application/ld+json"
             // Structured data for search engines' job listings; "<" is escaped so the text can't close the tag.
             dangerouslySetInnerHTML={{ __html: JSON.stringify(jobPostingLd(job, text, state)).replace(/</g, "\\u003c") }}
           />
         )}
+        {/* /jobs asks visitors to sign in; the public list of jobs is by role. */}
+        <JsonLd data={breadcrumbs([["Jobs by role", "/roles"], [job.title, `/jobs/${job.id}`]])} />
         <Link
           href="/jobs"
           transitionTypes={["nav-back"]}
@@ -348,20 +361,32 @@ async function JobBody({ params }: { params: PageProps<"/jobs/[id]">["params"] }
           </aside>
         </div>
 
-        <section aria-labelledby="similar" className="mt-16">
-          <h2 id="similar" className="border-b border-ink pb-3 font-display text-2xl font-semibold tracking-[-0.02em]">
-            {t("job.similar")}
-          </h2>
-          <ul className="-mx-3 divide-y divide-line sm:-mx-4">
-            {similar.map((j) => (
-              <li key={j.id}>
-                <JobRow job={j} />
-              </li>
-            ))}
-          </ul>
-        </section>
+        <Suspense fallback={null}>
+          <SimilarJobs job={job} />
+        </Suspense>
       </article>
     </ViewTransition>
+  );
+}
+
+async function SimilarJobs({ job }: { job: Job }) {
+  // The page isn't finished until this arrives, and a crawler waiting on it crawls fewer pages: the lookup is
+  // index-only (milliseconds), and past one second the page ends without the list anyway.
+  const similar = await Promise.race([similarJobs(job).catch((): never[] => []), new Promise<never[]>((done) => setTimeout(() => done([]), 1000))]);
+  if (!similar.length) return null;
+  return (
+    <section aria-labelledby="similar" className="mt-16">
+      <h2 id="similar" className="border-b border-ink pb-3 font-display text-2xl font-semibold tracking-[-0.02em]">
+        {t("job.similar")}
+      </h2>
+      <ul className="-mx-3 divide-y divide-line sm:-mx-4">
+        {similar.map((j) => (
+          <li key={j.id}>
+            <JobRow job={j} />
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -424,7 +449,8 @@ function VisitorApply({ job }: { job: Job }) {
 async function EmployerLink({ job }: { job: Job }) {
   if (!job.jobUrl || job.source === "Rolearch" || !(await loadViewer())) return null;
   return (
-    <a
+    <CountedLink
+      id={job.id}
       href={job.jobUrl}
       target="_blank"
       rel="noopener noreferrer"
@@ -432,7 +458,7 @@ async function EmployerLink({ job }: { job: Job }) {
     >
       {t("job.applyOnSite", { c: job.company })}
       <ArrowUpRight aria-hidden="true" className="size-4 rtl:-scale-x-100" />
-    </a>
+    </CountedLink>
   );
 }
 
@@ -499,6 +525,26 @@ function MatchSummary({ signedIn, hasProfile, match, fit }: { signedIn: boolean;
           </li>
         ))}
       </ul>
+      {fit.blockers.length > 0 && (
+        <div className="mt-4 rounded-xl bg-[#b4532a]/10 p-3 text-sm">
+          <p className="font-semibold text-[#b4532a]">{t("match.blockersTitle")}</p>
+          <ul className="mt-1 list-disc space-y-0.5 ps-4">
+            {fit.blockers.map((b) => (
+              <li key={b}>{b}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {fit.confirm.length > 0 && (
+        <div className="mt-3 rounded-xl bg-ink-soft/70 p-3 text-sm">
+          <p className="font-semibold">{t("match.checkTitle")}</p>
+          <ul className="mt-1 list-disc space-y-0.5 ps-4">
+            {fit.confirm.map((c) => (
+              <li key={c}>{c}</li>
+            ))}
+          </ul>
+        </div>
+      )}
       <a href="#ats-h" className="mt-3 inline-flex min-h-10 items-center gap-1 text-sm font-medium underline decoration-line underline-offset-4 hover:decoration-ink">
         {t("fit.fullReport")}
         <ArrowUpRight aria-hidden="true" className="size-4" />
@@ -553,7 +599,10 @@ function Requirements({ job, match, req }: { job: Job; match: Match | null; req:
             <h3 className="text-sm font-semibold tracking-wide text-signal-ink uppercase">{t(`job.reqGroup_${g}` as MessageKey)}</h3>
             <ul className="mt-1 divide-y divide-line">
               {items.map((r) => {
-                const { Icon, cls, label: statusLabel } = reqIcon[r.status];
+                const { Icon, cls, label: base } = reqIcon[r.status];
+                // Say where the evidence is: a degree isn't "work history", and project work isn't just a listed skill.
+                const statusLabel =
+                  r.group === "education" && r.status === "verified" ? t("job.reqEducation") : r.inProject ? t("job.reqProject") : base;
                 return (
                   <li key={`${g}-${r.name}`} className="flex items-center gap-4 py-3">
                     {match ? (

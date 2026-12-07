@@ -30,6 +30,21 @@ DEFAULTS = {
 }
 
 
+def _revalidate_site() -> None:
+    """Tells the website the jobs changed (POST /api/revalidate-jobs), so pages refresh now instead of within the hour.
+    Needs SITE_URL and CRON_SECRET in the environment; skipped quietly when they aren't set, and never fails the run."""
+    site, secret = os.environ.get("SITE_URL", "").rstrip("/"), os.environ.get("CRON_SECRET", "")
+    if not site or not secret:
+        return
+    try:
+        import httpx
+
+        r = httpx.post(f"{site}/api/revalidate-jobs", headers={"Authorization": f"Bearer {secret}"}, timeout=20)
+        print(f"site caches refreshed ({r.status_code})" if r.is_success else f"site cache refresh failed: HTTP {r.status_code}")
+    except Exception as e:  # the jobs are saved either way; pages then refresh within the hour
+        print(f"site cache refresh failed: {e}")
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="rolearch_worker")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -60,7 +75,11 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--grace-hours", type=float, default=12, help="keep companies refreshed this recently even if unlisted")
     f.add_argument("--stale-days", type=float, default=3, help="close open jobs no successful run has seen in this many days")
 
-    for s in (d, h, r, f):
+    g = sub.add_parser("google-index", help="tell Google about new and closed job pages (Indexing API, db/063)")
+    g.add_argument("--budget", type=int, default=200, help="notices to send (Google allows 200 a day by default)")
+    g.add_argument("--dry-run", action="store_true", help="show what would be sent, send nothing")
+
+    for s in (d, h, r, f, g):
         s.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(message)s")
@@ -71,6 +90,15 @@ def main(argv: list[str] | None = None) -> int:
     if os.environ.get("GITHUB_ACTIONS") == "true" and args.cmd in ("run", "finalize") and not os.environ.get("DATABASE_URL", "").strip():
         print("DATABASE_URL is empty: set the repository secret DATABASE_URL (Settings > Secrets and variables > Actions).", file=sys.stderr)
         return 2
+
+    if args.cmd == "google-index":
+        from .google_index import run as google_index
+
+        dsn = os.environ.get("DATABASE_URL", "").strip()
+        if not dsn:
+            print("DATABASE_URL is empty", file=sys.stderr)
+            return 2
+        return google_index(dsn, args.budget, args.dry_run)
 
     if args.cmd == "harvest":
         from .harvest import add_candidates, adzuna_employers
@@ -97,14 +125,29 @@ def main(argv: list[str] | None = None) -> int:
         try:
             listed = {c.key for c in company_file.load(args.companies)}
             since = datetime.now(timezone.utc) - timedelta(hours=args.grace_hours)
-            retired = store.retire_companies(listed, since)
-            stale = store.close_stale(args.stale_days) if hasattr(store, "close_stale") else 0
+            failed, retired, stale = [], 0, 0
+            # Closing jobs is cleanup: if it fails, the site totals still refresh (they froze when it didn't, Nov 2026).
+            try:
+                retired = store.retire_companies(listed, since)
+            except Exception as e:
+                getattr(store, "recover", lambda: None)()
+                print(f"jobs of removed companies not closed: {e}", file=sys.stderr)
+                failed.append("removed companies")
+            try:
+                stale = store.close_stale(args.stale_days) if hasattr(store, "close_stale") else 0
+            except Exception as e:
+                getattr(store, "recover", lambda: None)()
+                print(f"stale jobs not closed: {e}", file=sys.stderr)
+                failed.append("stale jobs")
             if hasattr(store, "refresh_summary"):
-                store.refresh_summary()
+                # Totals every run; sitemap pages and search vocabulary once a day: the 00:15 UTC run finishes in the morning.
+                failed += store.refresh_summary(daily=datetime.now(timezone.utc).hour < 12)
         finally:
             store.close()
-        print(f"{len(listed)} companies listed · {retired} jobs closed from companies no longer listed · {stale} unconfirmed for {args.stale_days:g} days closed · site totals refreshed")
-        return 0
+        refreshed = "site totals refreshed" if not failed else f"failed: {', '.join(failed)}"
+        print(f"{len(listed)} companies listed · {retired} jobs closed from companies no longer listed · {stale} unconfirmed for {args.stale_days:g} days closed · {refreshed}")
+        _revalidate_site()
+        return 1 if {"totals", "removed companies", "stale jobs"} & set(failed) else 0  # so a failure is seen
 
     companies = company_file.load(args.companies)
     if getattr(args, "shard", None):
@@ -138,7 +181,9 @@ def main(argv: list[str] | None = None) -> int:
         full_run = not args.only and not getattr(args, "shard", None) and args.companies == DEFAULTS["companies"]
         # Companies whose jobs another run stored after this one began (e.g. a list updated mid-run) stay open.
         retired = store.retire_companies({c.key for c in companies}, run_start) if full_run else 0
-        if hasattr(store, "refresh_summary"):
+        # A shard leaves the site totals to the finalize job: 24 shards each recomputing totals, sitemap pages and the
+        # search vocabulary over every open job tied up the database for hours (runs took 13h on 18 Nov 2026).
+        if hasattr(store, "refresh_summary") and not getattr(args, "shard", None):
             store.refresh_summary()
         feed_count = None
         if str(args.feed) != "-" and isinstance(store, JsonStore):
@@ -158,7 +203,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     for r in errors:
         print(f"  ! {r.company.name} ({r.company.ats}:{r.company.token}): {r.error}")
-    return 0 if len(errors) < len(results) else 2
+    if len(errors) == len(results):
+        return 2
+    # A board that can't be read is routine; failing to *save* is a database problem. Flag the run (non-zero exit, so
+    # the scheduled job shows red) when saves fail for 3+ boards or 5%+ of them, not for a single slow company.
+    store_failed = sum(1 for r in errors if r.error.startswith("store failed"))
+    if store_failed and (store_failed >= 3 or store_failed / len(results) >= 0.05):
+        print(f"  !! {store_failed} board(s) failed to save to the database", file=sys.stderr)
+        return 3
+    return 0
 
 
 if __name__ == "__main__":

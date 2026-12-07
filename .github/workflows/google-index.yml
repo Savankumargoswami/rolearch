@@ -1,0 +1,42 @@
+# Tells Google about new and closed job pages through the Indexing API (worker/rolearch_worker/google_index.py, db/063).
+# Needs repository secrets: DATABASE_URL, GOOGLE_INDEXING_KEY (the service account's JSON key; the account must be an
+# owner of rolearch.com in Search Console). Without GOOGLE_INDEXING_KEY the run sends nothing and still succeeds.
+name: Google indexing
+
+on:
+  schedule:
+    - cron: "45 10 * * *" # daily, after the 08:15 refresh has saved the day's new jobs
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only show what would be sent"
+        type: boolean
+        default: false
+
+concurrency:
+  group: google-index
+  cancel-in-progress: false
+
+env:
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: worker
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      GOOGLE_INDEXING_KEY: ${{ secrets.GOOGLE_INDEXING_KEY }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: worker/requirements.txt
+      - run: pip install -r requirements.txt
+      - name: Send new and closed jobs to Google
+        run: python -m rolearch_worker google-index ${{ inputs.dry_run && '--dry-run' || '' }}

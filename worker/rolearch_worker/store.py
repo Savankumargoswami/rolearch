@@ -22,6 +22,10 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+# last_error for a board read only partly (some pages refused or out of reach). Not a failure: see close_stale.
+PARTIAL = "partial read: jobs not seen this run stay open"
+
+
 class Store(Protocol):
     def previous_count(self, company: Company) -> int: ...
     def hours_since_ok(self, company: Company) -> float | None: ...
@@ -50,6 +54,9 @@ class JsonStore:
 
     def known_urls(self, company: Company) -> dict[str, str]:
         return {j["jobUrl"]: j["title"] for j in self.data["jobs"].values() if j["companyKey"] == company.key}
+
+    def known_employers(self, company: Company) -> dict[str, str]:
+        return {j["jobUrl"]: j.get("company", "") for j in self.data["jobs"].values() if j["companyKey"] == company.key}
 
     def previous_count(self, company: Company) -> int:
         return sum(1 for j in self.data["jobs"].values() if j["companyKey"] == company.key and j["status"] == "open")
@@ -147,6 +154,12 @@ class PostgresStore:
             cur.execute("select job_url, title from jobs where company_key = %s and status = 'open'", (company.key,))
             return {r[0]: r[1] for r in cur.fetchall()}
 
+    def known_employers(self, company: Company) -> dict[str, str]:
+        # For boards that carry many employers (EdJoin): job URL -> the employer the job was stored under.
+        with self.conn.cursor() as cur:
+            cur.execute("select job_url, company from jobs where company_key = %s and status = 'open'", (company.key,))
+            return {r[0]: r[1] for r in cur.fetchall()}
+
     def described_ids(self, company: Company) -> set[str]:
         with self.conn.cursor() as cur:
             cur.execute("select id from jobs where company_key = %s and description <> ''", (company.key,))
@@ -178,13 +191,13 @@ class PostgresStore:
     def _company(self, cur, company: Company, count: int | None, error: str | None) -> None:
         cur.execute(
             """insert into companies (key, name, country, ats, token, careers_url, last_run_at, last_ok_at, last_job_count, last_error)
-               values (%s, %s, %s, %s, %s, %s, now(), case when %s::text is null then now() end, %s::integer, %s::text)
+               values (%s, %s, %s, %s, %s, %s, now(), case when %s::text is null or %s::text like 'partial read%%' then now() end, %s::integer, %s::text)
                on conflict (key) do update set name = excluded.name, country = excluded.country, careers_url = excluded.careers_url,
                  last_run_at = now(),
                  last_ok_at = coalesce(excluded.last_ok_at, companies.last_ok_at),
                  last_job_count = coalesce(excluded.last_job_count, companies.last_job_count),
                  last_error = excluded.last_error""",
-            (company.key, company.name, company.country, company.ats, company.token, company.careers_url, error, count, error),
+            (company.key, company.name, company.country, company.ats, company.token, company.careers_url, error, error, count, error),
         )
 
     def save(self, company: Company, jobs: list[dict]) -> tuple[int, int, int]:
@@ -206,7 +219,8 @@ class PostgresStore:
         updates = ", ".join(f"{c} = excluded.{c}" for c in self.COLS if c != "id")
         try:
             with self.conn.cursor() as cur:
-                self._company(cur, company, len(jobs), None)
+                # A partial read is a good read, but close_stale gives its unseen jobs longer (see there).
+                self._company(cur, company, len(jobs), PARTIAL if company.partial else None)
                 # How many of these are already stored: one number back, not every id the company ever had.
                 ids = [r[0] for r in rows]
                 cur.execute("select count(*) from jobs where id = any(%s)", (ids,))
@@ -260,33 +274,47 @@ class PostgresStore:
 
     def retire_companies(self, keep: set[str], since: datetime | None = None) -> int:
         with self.conn.cursor() as cur:
+            # The open companies and when each was last seen, read from the small open-jobs index (db/053) instead of
+            # scanning every job: the full scans ran past the 10-minute limit and failed finalize (Nov 2026).
+            cur.execute("select company_key, max(last_seen_at) from jobs where status = 'open' group by company_key")
+            open_cos = cur.fetchall()
+            # A company another run refreshed after `since` is on a newer list than ours: leave it alone.
             if since:
-                # A company another run refreshed after `since` is on a newer list than ours: leave it alone.
-                cur.execute("select distinct company_key from jobs where last_seen_at >= %s", (since,))
-                keep = keep | {r[0] for r in cur.fetchall()}
+                keep = keep | {k for k, seen in open_cos if seen and seen >= since}
             # Jobs companies post on Rolearch itself ("rolearch:<account>") and jobs from feeds they connected
             # ("feed:<id>") aren't on the list; their companies close them (removing a feed closes its jobs).
+            gone = [k for k, _ in open_cos if k not in keep and not k.startswith(("rolearch:", "feed:"))]
             cur.execute(
-                "update jobs set status = 'closed', closed_at = now(), description = '' "
-                "where status = 'open' and not (company_key = any(%s)) and company_key not like 'rolearch:%%' and company_key not like 'feed:%%'",
-                (list(keep),),
+                "update jobs set status = 'closed', closed_at = now(), description = '' where status = 'open' and company_key = any(%s)",
+                (gone,),
             )
             n = cur.rowcount
             cur.execute("update companies set active = (key = any(%s)) where key not like 'rolearch:%%' and key not like 'feed:%%'", (list(keep),))
         self.conn.commit()
         return n
 
-    def close_stale(self, days: float) -> int:
+    def close_stale(self, days: float, throttled_days: float = 14, untried_days: float = 21) -> int:
         """Close open jobs no successful run has seen in `days`. A board that keeps failing (blocked, changed, gone)
-        would otherwise list jobs nobody can confirm are still open."""
+        would otherwise list jobs nobody can confirm are still open.
+        Only boards we actually tried since the job was last seen count: a board the run never reached (its shard ran
+        out of time) says nothing about its jobs, so they wait up to `untried_days`. In early December 2026 shards hit
+        their 5-hour limit and about 560,000 jobs at 3,250 boards that were never tried would have been closed.
+        A board that is throttling us ("429 Too Many Requests") or was read only partly gets `throttled_days`
+        instead: its jobs went unseen because of how we read it, not because they closed. On 27 Nov 2026 the 3-day
+        rule closed 285,000 Workday jobs at 626 employers that were rate-limiting the crawler."""
         with self.conn.cursor() as cur:
             cur.execute(
                 "update jobs set status = 'closed', closed_at = now(), description = '' "
                 "where status = 'open' and last_seen_at < now() - make_interval(secs => %s) "
                 "and company_key not like 'rolearch:%%' and company_key not like 'feed:%%' "
                 # the board was read fine but our database failed to save it: not the board's fault
-                "and company_key not in (select key from companies where last_error like 'save failed%%' or last_error like 'store failed%%')",
-                (days * 86400,),
+                "and company_key not in (select key from companies where last_error like 'save failed%%' or last_error like 'store failed%%') "
+                "and (last_seen_at < now() - make_interval(secs => %s) "
+                "     or exists (select 1 from companies c where c.key = jobs.company_key "
+                "                and c.last_run_at > jobs.last_seen_at + interval '1 hour' "
+                "                and (jobs.last_seen_at < now() - make_interval(secs => %s) "
+                "                     or not (coalesce(c.last_error, '') like '%%429%%' or coalesce(c.last_error, '') like 'partial read%%'))))",
+                (days * 86400, untried_days * 86400, throttled_days * 86400),
             )
             n = cur.rowcount
         self.conn.commit()
@@ -321,17 +349,27 @@ class PostgresStore:
     def open_jobs(self, launch_only: bool, limit: int) -> list[dict]:
         raise NotImplementedError("With a database, the website reads jobs from Supabase directly.")
 
-    def refresh_summary(self) -> None:
-        """Recompute the site's totals, category counts and map pins (db/013_fast_search.sql)."""
-        try:
-            with self.conn.cursor() as cur:
-                # With 1.5M open jobs the totals take over 3 minutes; the database's default 2-minute limit cut it off.
-                cur.execute("set statement_timeout = '15min'")
-                cur.execute("select public.refresh_job_summary_and_vocab()")
-            self.conn.commit()
-        except Exception as e:  # an older database without the summary: the site still works, just slower
-            self.conn.rollback()
-            log.warning("job summary not refreshed: %s", e)
+    def refresh_summary(self, daily: bool = True) -> list[str]:
+        """Recompute the site's totals, category counts and map pins (db/050), and, when `daily`, the job
+        sitemap pages and the search vocabulary. Each runs and commits on its own, so a slow one can't roll back
+        the others (one combined call timed out every run from 9 Nov 2026 and the site's totals froze).
+        Returns the steps that failed."""
+        steps = [("totals", "select public.refresh_job_summary()")]
+        if daily:
+            steps += [("sitemap pages", "select public.refresh_sitemap_pages()"), ("search vocabulary", "select public.refresh_job_vocab()")]
+        failed = []
+        for name, sql in steps:
+            try:
+                with self.conn.cursor() as cur:
+                    # Each step reads every open job; on a busy, disk-limited database that can take several minutes.
+                    cur.execute("set statement_timeout = '20min'")
+                    cur.execute(sql)
+                self.conn.commit()
+            except Exception as e:
+                self.conn.rollback()
+                log.error("site %s not refreshed: %s", name, e)
+                failed.append(name)
+        return failed
 
     def close(self) -> None:
         self.conn.close()

@@ -48,7 +48,10 @@ const sections: LegalSection[] = [
         <p>
           We don&rsquo;t use advertising cookies or tracking pixels. We count page visits with Vercel Web Analytics, run by our hosting provider: it
           uses no cookies, doesn&rsquo;t follow you across sites and doesn&rsquo;t identify you, and we see only totals per page, referring site, device type
-          and country. Job-page views on jobs posted on Rolearch are counted per day without recording who viewed them.
+          and country. Job-page views on jobs posted on Rolearch are counted per day without recording who viewed them. Clicks on
+          &ldquo;Apply on company site&rdquo; are counted per job, without recording who clicked. If you turn on job
+          alerts, we keep your browser&rsquo;s notification address for that device so we can send at most one alert a day; turning
+          alerts off or deleting your account removes it.
         </p>
         <p>
           <strong>Rolearch browser extension:</strong> it reads a page only when you click its button, and only the tab you&rsquo;re on. It takes the job
@@ -101,7 +104,7 @@ const sections: LegalSection[] = [
     body: (
       <Points
         items={[
-          <><strong>Signed-in members</strong> can see your profile (name, photo, headline, location, links, experience, education, projects, certifications, skills), your posts and your follower counts. Visitors who aren&rsquo;t signed in can&rsquo;t.</>,
+          <><strong>Signed-in members</strong> can see your profile (name, photo, headline, location, links, experience, education, projects, certifications, skills), your posts and your follower counts. Visitors who aren&rsquo;t signed in can&rsquo;t. You can turn on &ldquo;Hide my profile&rdquo; in Settings and privacy to keep your profile out of member and recruiter search and off your profile page for other members.</>,
           <><strong>Only you</strong> can see your email address, your uploaded resume file and your account details.</>,
           <><strong>Employers you apply to on Rolearch</strong> see what the apply page lists before you send: your name, email, headline, location, links, photo, resume, answers, note and your match and ATS scores for that job. Only that employer sees them. Company notes about you are private to the company.</>,
           <><strong>Employers on their own sites:</strong> for jobs that link to an employer&rsquo;s careers page, you apply there, and what you share is governed by their privacy policy.</>,

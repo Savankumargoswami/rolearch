@@ -132,7 +132,11 @@ export const NOT_OFFERED = [
 export const FAQ: { q: string; a: string }[] = [
   {
     q: "What is Rolearch?",
-    a: "Rolearch (www.rolearch.com) is a career intelligence and job platform. It searches about 1.7 million live jobs from employers' own career sites, then helps you understand your fit before you apply: a reasoned job-fit report, evidence-based resume tailoring and cover letters, proctored skill tests with verified badges, career roadmaps, an application tracker with outcome analytics, and interview preparation. It is free for job seekers.",
+    a: "Rolearch (www.rolearch.com) is a career intelligence and job platform. It searches over 2 million live jobs from employers' own career sites, then helps you understand your fit before you apply: a reasoned job-fit report, evidence-based resume tailoring and cover letters, proctored skill tests with verified badges, career roadmaps, an application tracker with outcome analytics, and interview preparation. Searching jobs and checking your fit are free; Pro and Premium plans add more tailored resumes, cover letters and interview preparation (www.rolearch.com/pricing).",
+  },
+  {
+    q: "Does Rolearch have a Chrome extension?",
+    a: "Yes. Rolearch: Job Fit Check is a free extension for Chrome and Edge (www.rolearch.com/extension). Click it on any job posting, on LinkedIn, Indeed, Glassdoor, Greenhouse, Lever, Workday, Ashby or a company careers page, and the posting opens in Rolearch's free job-fit check, already filled in.",
   },
   {
     q: "Where do Rolearch's jobs come from?",
@@ -144,7 +148,7 @@ export const FAQ: { q: string; a: string }[] = [
   },
   {
     q: "How is Rolearch different from resume builders and job trackers such as Teal, Jobscan or Huntr?",
-    a: "Rolearch is not only a resume tool or a tracker. It combines its own live job search with an evidence-based fit report (each requirement marked as proven, verified by a test, transferable or a gap, with the resume line that shows it), resume tailoring that never adds skills you can't show, proctored skill tests that employers can verify, career roadmaps for closing gaps, and an application tracker that reports interview rates by resume version and platform. All of it is free for job seekers.",
+    a: "Rolearch is not only a resume tool or a tracker. It combines its own live job search with an evidence-based fit report (each requirement marked as proven, verified by a test, transferable or a gap, with the resume line that shows it), resume tailoring that never adds skills you can't show, proctored skill tests that employers can verify, career roadmaps for closing gaps, and an application tracker that reports interview rates by resume version and platform. Job search and fit checks are free; paid plans add more of the AI tools.",
   },
   {
     q: "Is Rolearch free?",

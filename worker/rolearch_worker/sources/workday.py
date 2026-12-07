@@ -12,7 +12,10 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import time
 from datetime import datetime, timedelta, timezone
+
+import httpx
 
 from ..http import Fetcher
 from ..models import Company, RawJob
@@ -24,7 +27,35 @@ MAX_JOBS = 40000
 PAGE_TRIES = 3
 DETAILS_PER_RUN = int(os.environ.get("WORKDAY_DETAILS_PER_RUN", "300"))
 # Workday rate-limits by client across all its customers' sites, so cap requests to Workday as a whole.
-_WORKDAY = asyncio.Semaphore(int(os.environ.get("WORKDAY_CONCURRENCY", "6")))
+# 3 per shard (6 shards run at once): at 6, from mid-November 2026 a third of the boards answered "429 Too Many
+# Requests" on most runs, were read only partly, and their unseen jobs were closed as unconfirmed.
+_WORKDAY = asyncio.Semaphore(int(os.environ.get("WORKDAY_CONCURRENCY", "3")))
+# When Workday says "too many requests", every Workday request in this shard waits, not just the one refused:
+# Retry-After if it gives one, else 15 s, doubling while refusals continue (at most 5 minutes).
+_COOL = {"until": 0.0, "wait": 15.0}
+COOL_MAX = 300.0
+TRIES_429 = 5
+
+
+async def _call(make):
+    """Runs one Workday request (`make()` returns the awaitable) under the Workday-wide limit and cool-down."""
+    for attempt in range(TRIES_429):
+        delay = _COOL["until"] - time.monotonic()
+        if delay > 0:
+            await asyncio.sleep(delay)
+        async with _WORKDAY:
+            try:
+                out = await make()
+            except httpx.HTTPStatusError as e:
+                if e.response.status_code != 429 or attempt == TRIES_429 - 1:
+                    raise
+                ra = e.response.headers.get("retry-after", "")
+                wait = min(float(ra), COOL_MAX) if ra.isdigit() else _COOL["wait"]
+                _COOL["wait"] = min(_COOL["wait"] * 2, COOL_MAX)
+                _COOL["until"] = max(_COOL["until"], time.monotonic() + wait)
+                continue
+        _COOL["wait"] = 15.0
+        return out
 
 
 def parse_token(token: str) -> tuple[str, str, str]:
@@ -60,8 +91,7 @@ async def fetch(http: Fetcher, company: Company) -> list[RawJob]:
         retry it, and if it keeps failing, give up on the page rather than on the whole board."""
         for attempt in range(PAGE_TRIES):
             try:
-                async with _WORKDAY:
-                    return await http.post_json(f"{api}/jobs", {"appliedFacets": facets, "limit": PAGE, "offset": offset, "searchText": ""})
+                return await _call(lambda: http.post_json(f"{api}/jobs", {"appliedFacets": facets, "limit": PAGE, "offset": offset, "searchText": ""}, attempts=1))
             except Exception:
                 if attempt == PAGE_TRIES - 1:
                     raise
@@ -132,6 +162,8 @@ async def fetch(http: Fetcher, company: Company) -> list[RawJob]:
     total, facet_list = await search({})
     if total >= CAP:
         await split({}, facet_list, 1)
+        if len(found) < 0.95 * total:
+            company.partial = True  # the filters couldn't reach every job: the ones we didn't see stay open
     listed = list(found.values())
 
     from ..normalize import job_id  # imported here to avoid a cycle (normalize imports models, not sources)
@@ -158,8 +190,7 @@ async def fetch(http: Fetcher, company: Company) -> list[RawJob]:
             return raw
         budget -= 1
         try:
-            async with _WORKDAY:
-                d = (await http.json(f"{api}{path}")).get("jobPostingInfo") or {}
+            d = (await _call(lambda: http.json(f"{api}{path}", attempts=1))).get("jobPostingInfo") or {}
         except Exception:
             return raw
         raw.description = html_to_text(d.get("jobDescription"))[:20000]

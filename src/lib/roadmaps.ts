@@ -119,7 +119,7 @@ export function normalTitle(title: string) {
 /** The roadmap for a job title, if one is mapped ({slug, role}). */
 export async function roadmapForTitle(title: string): Promise<{ slug: string; role: string } | null> {
   "use cache: remote";
-  cacheLife("hours");
+  cacheLife("days");
   cacheTag("roadmaps");
   const key = normalTitle(title);
   if (!key || !supabaseUrl || !supabaseKey) return null;
