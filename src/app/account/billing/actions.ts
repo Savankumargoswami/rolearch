@@ -1,6 +1,5 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { managedPayments, membership, paymentsOpen, priceIds } from "@/lib/billing";
 import { loadViewer } from "@/lib/profile";
@@ -59,23 +58,35 @@ export async function openPortal(): Promise<{ ok: true; url: string } | { ok: fa
   return session?.url ? { ok: true, url: session.url } : { ok: false, message: "Billing couldn't be opened just now. Please try again in a minute." };
 }
 
-/** Moves a paid plan between Pro and Premium. Stripe charges the difference now, or credits it to the next payment. */
-export async function changePlan(plan: "pro" | "premium"): Promise<{ ok: true } | { ok: false; message: string }> {
+/**
+ * Moves a paid plan between Pro and Premium on Stripe's own confirmation page (the customer portal), which shows the
+ * prorated amount and takes the payment. (Changing it straight through the API leaves the change pending under Managed
+ * Payments, because the difference has to be paid through Link first.)
+ */
+export async function changePlan(plan: "pro" | "premium"): Promise<{ ok: true; url: string } | { ok: false; message: string }> {
   const viewer = await loadViewer();
   if (!viewer || !paymentsOpen || (plan !== "pro" && plan !== "premium")) return { ok: false, message: "Please sign in again." };
   const m = await membership(viewer.id);
-  if (!m.subscriptionId || m.plan === "free") return { ok: false, message: "There's no paid plan to change." };
-  if (m.plan === plan) return { ok: true };
+  if (!m.subscriptionId || !m.customerId || m.plan === "free") return { ok: false, message: "There's no paid plan to change." };
+  if (m.plan === plan) return { ok: false, message: `You're already on ${plan === "pro" ? "Pro" : "Premium"}.` };
   const failed = { ok: false as const, message: "Your plan couldn't be changed just now. Please try again in a minute." };
   const sub = await stripe<{ items?: { data?: { id: string }[] } }>(`/subscriptions/${encodeURIComponent(m.subscriptionId)}`);
   const itemId = sub?.items?.data?.[0]?.id;
   if (!itemId) return failed;
-  // pending_if_incomplete: if the upgrade's charge fails, the plan stays as it was instead of changing unpaid
-  const out = await stripe(`/subscriptions/${encodeURIComponent(m.subscriptionId)}`, {
+  const back = `${await origin()}/account/billing`;
+  const session = await stripe<{ url?: string }>("/billing_portal/sessions", {
     method: "POST",
-    params: { "items[0][id]": itemId, "items[0][price]": priceIds[plan], proration_behavior: "always_invoice", payment_behavior: "pending_if_incomplete" },
+    params: {
+      customer: m.customerId,
+      return_url: back,
+      "flow_data[type]": "subscription_update_confirm",
+      "flow_data[subscription_update_confirm][subscription]": m.subscriptionId,
+      "flow_data[subscription_update_confirm][items][0][id]": itemId,
+      "flow_data[subscription_update_confirm][items][0][price]": priceIds[plan],
+      "flow_data[subscription_update_confirm][items][0][quantity]": 1,
+      "flow_data[after_completion][type]": "redirect",
+      "flow_data[after_completion][redirect][return_url]": `${back}?changed=${plan}`,
+    },
   });
-  if (!out) return failed;
-  revalidatePath("/account/billing");
-  return { ok: true };
+  return session?.url ? { ok: true, url: session.url } : failed;
 }
