@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { changePlan, openPortal } from "./actions";
 
-/** Manage billing (Paddle's portal) and move between Pro and Premium. */
+/** Manage billing (Stripe's customer portal) and move between Pro and Premium. */
 export function BillingActions({ plan, cancelled }: { plan: "pro" | "premium"; cancelled: boolean }) {
   const router = useRouter();
   const [busy, setBusy] = useState<"" | "portal" | "change">("");
@@ -73,7 +73,7 @@ export function BillingActions({ plan, cancelled }: { plan: "pro" | "premium"; c
   );
 }
 
-/** Right after checkout, before Paddle's confirmation has reached us: check again every few seconds. */
+/** Right after checkout, before Stripe's confirmation has reached us: check again every few seconds. */
 export function Activating() {
   const router = useRouter();
   const [tries, setTries] = useState(0);

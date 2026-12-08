@@ -100,7 +100,7 @@ async function Billing({ searchParams }: { searchParams: Promise<{ welcome?: str
       </section>
 
       <p className="mt-6 text-sm text-muted">
-        Payments are handled by Paddle, our payment partner. Questions about a charge? Read the{" "}
+        Payments are handled by Stripe, our payment partner. Questions about a charge? Read the{" "}
         <Link href="/refunds" className="underline underline-offset-4 hover:text-ink">
           refund policy
         </Link>{" "}

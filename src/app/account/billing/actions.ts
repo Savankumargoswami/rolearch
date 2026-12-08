@@ -1,53 +1,81 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { checkoutSettings, membership, paddle } from "@/lib/billing";
+import { headers } from "next/headers";
+import { managedPayments, membership, paymentsOpen, priceIds } from "@/lib/billing";
 import { loadViewer } from "@/lib/profile";
+import { stripe } from "@/lib/stripe";
 
-export type CheckoutStart =
-  | { ok: true; token: string; env: "sandbox" | "production"; priceId: string; email: string; userId: string }
-  | { ok: false; reason: "signin" | "closed" | "company" | "subscribed" | "error"; message: string };
+export type CheckoutStart = { ok: true; url: string } | { ok: false; reason: "signin" | "closed" | "company" | "subscribed" | "error"; message: string };
 
-/** What the browser needs to open Paddle's checkout for a plan. Members already on a paid plan change it instead. */
+/** This site's address, for Stripe's return links: the server action's own Origin (Next checks it matches the host). */
+async function origin(): Promise<string> {
+  const h = await headers();
+  const o = h.get("origin");
+  if (o && /^https?:\/\/[^/]+$/.test(o)) return o;
+  const host = h.get("x-forwarded-host") ?? h.get("host") ?? "www.rolearch.com";
+  return `${host.startsWith("localhost") ? "http" : "https"}://${host}`;
+}
+
+/** Opens a Stripe Checkout page for a plan and returns its address. Members already on a paid plan change it instead. */
 export async function startCheckout(plan: "pro" | "premium"): Promise<CheckoutStart> {
-  const settings = checkoutSettings();
-  if (!settings) return { ok: false, reason: "closed", message: "Paid plans open in the coming weeks." };
+  if (!paymentsOpen) return { ok: false, reason: "closed", message: "Paid plans open in the coming weeks." };
   if (plan !== "pro" && plan !== "premium") return { ok: false, reason: "error", message: "Choose Pro or Premium." };
   const viewer = await loadViewer();
   if (!viewer) return { ok: false, reason: "signin", message: "Create a free account first, then choose your plan." };
   if (viewer.accountType === "company") return { ok: false, reason: "company", message: "Plans are for job seekers' accounts. Company accounts post jobs for free." };
   const m = await membership(viewer.id);
   if (m.plan !== "free") return { ok: false, reason: "subscribed", message: "You already have a plan. Change it on your billing page." };
-  return { ok: true, token: settings.token, env: settings.env, priceId: settings.prices[plan], email: viewer.email, userId: viewer.id };
+  const site = await origin();
+  const session = await stripe<{ url?: string }>("/checkout/sessions", {
+    method: "POST",
+    params: {
+      mode: "subscription",
+      "line_items[0][price]": priceIds[plan],
+      "line_items[0][quantity]": 1,
+      "managed_payments[enabled]": managedPayments,
+      // a member coming back after cancelling keeps their Stripe customer (and its invoices); otherwise Checkout makes one
+      ...(m.customerId ? { customer: m.customerId } : { customer_email: viewer.email }),
+      client_reference_id: viewer.id,
+      "subscription_data[metadata][user_id]": viewer.id,
+      allow_promotion_codes: true,
+      success_url: `${site}/account/billing?welcome=1`,
+      cancel_url: `${site}/pricing`,
+    },
+  });
+  return session?.url ? { ok: true, url: session.url } : { ok: false, reason: "error", message: "Checkout couldn't open just now. Please try again in a minute." };
 }
 
-/** A one-time link to Paddle's customer portal: payment method, invoices and cancelling. */
+/** A one-time link to Stripe's customer portal: payment method, invoices and cancelling. */
 export async function openPortal(): Promise<{ ok: true; url: string } | { ok: false; message: string }> {
   const viewer = await loadViewer();
   if (!viewer) return { ok: false, message: "Please sign in again." };
   const m = await membership(viewer.id);
   if (!m.customerId) return { ok: false, message: "There's no paid plan on this account." };
-  const session = await paddle<{ urls?: { general?: { overview?: string } } }>(`/customers/${encodeURIComponent(m.customerId)}/portal-sessions`, {
+  const session = await stripe<{ url?: string }>("/billing_portal/sessions", {
     method: "POST",
-    body: m.subscriptionId ? { subscription_ids: [m.subscriptionId] } : {},
+    params: { customer: m.customerId, return_url: `${await origin()}/account/billing` },
   });
-  const url = session?.urls?.general?.overview;
-  return url ? { ok: true, url } : { ok: false, message: "Billing couldn't be opened just now. Please try again in a minute." };
+  return session?.url ? { ok: true, url: session.url } : { ok: false, message: "Billing couldn't be opened just now. Please try again in a minute." };
 }
 
-/** Moves a paid plan between Pro and Premium. Paddle charges or credits the difference for the rest of the month. */
+/** Moves a paid plan between Pro and Premium. Stripe charges the difference now, or credits it to the next payment. */
 export async function changePlan(plan: "pro" | "premium"): Promise<{ ok: true } | { ok: false; message: string }> {
-  const settings = checkoutSettings();
   const viewer = await loadViewer();
-  if (!viewer || !settings) return { ok: false, message: "Please sign in again." };
+  if (!viewer || !paymentsOpen || (plan !== "pro" && plan !== "premium")) return { ok: false, message: "Please sign in again." };
   const m = await membership(viewer.id);
   if (!m.subscriptionId || m.plan === "free") return { ok: false, message: "There's no paid plan to change." };
   if (m.plan === plan) return { ok: true };
-  const out = await paddle(`/subscriptions/${encodeURIComponent(m.subscriptionId)}`, {
-    method: "PATCH",
-    body: { items: [{ price_id: settings.prices[plan], quantity: 1 }], proration_billing_mode: "prorated_immediately" },
+  const failed = { ok: false as const, message: "Your plan couldn't be changed just now. Please try again in a minute." };
+  const sub = await stripe<{ items?: { data?: { id: string }[] } }>(`/subscriptions/${encodeURIComponent(m.subscriptionId)}`);
+  const itemId = sub?.items?.data?.[0]?.id;
+  if (!itemId) return failed;
+  // pending_if_incomplete: if the upgrade's charge fails, the plan stays as it was instead of changing unpaid
+  const out = await stripe(`/subscriptions/${encodeURIComponent(m.subscriptionId)}`, {
+    method: "POST",
+    params: { "items[0][id]": itemId, "items[0][price]": priceIds[plan], proration_behavior: "always_invoice", payment_behavior: "pending_if_incomplete" },
   });
-  if (!out) return { ok: false, message: "Your plan couldn't be changed just now. Please try again in a minute." };
+  if (!out) return failed;
   revalidatePath("/account/billing");
   return { ok: true };
 }

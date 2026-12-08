@@ -1,67 +1,38 @@
-// Paid plans through Paddle: which plan a member is on, the monthly limits, and calls to Paddle's API.
-// Subscriptions are written only by the Paddle webhook (db/064); the site reads the member's own row.
+// Paid plans through Stripe: which plan a member is on, the monthly limits, and the Stripe settings.
+// Subscriptions are written only by the Stripe webhook (db/064, db/065); the site reads the member's own row.
 import "server-only";
 import { limitOf, type Metered, type PlanId } from "./plans";
 import { createClient } from "./supabase/server";
 
-// ---------- Paddle settings ----------
-// The client-side token says which Paddle environment it belongs to ("test_..." sandbox, "live_..." live).
-const TOKEN = process.env.NEXT_PUBLIC_PADDLE_CLIENT_TOKEN ?? "";
-export const paddleEnv: "sandbox" | "production" = TOKEN.startsWith("live_") ? "production" : "sandbox";
+// ---------- Stripe settings ----------
+// The secret key says which Stripe mode it belongs to ("sk_test_..." sandbox, "sk_live_..." live).
+const KEY = process.env.STRIPE_SECRET_KEY ?? "";
+export const stripeMode: "test" | "live" = KEY.startsWith("sk_live_") || KEY.startsWith("rk_live_") ? "live" : "test";
 
-/** Price ids (not secret) for each plan, per Paddle environment. */
-const PRICES: Record<typeof paddleEnv, Record<"pro" | "premium", string>> = {
-  sandbox: { pro: "pri_01m991vrv7bjpg1553wvmx08x4", premium: "pri_01m991y76ev56txw6sdcztynhw" },
-  production: { pro: "", premium: "" },
+/** Price ids (not secret) for each plan, per Stripe mode. */
+const PRICES: Record<typeof stripeMode, Record<"pro" | "premium", string>> = {
+  test: { pro: "price_1UkFrhIy5T5KVh8baaMNHvhZ", premium: "price_1UkFszIy5T5KVh8bb9nUDt6Y" },
+  live: { pro: "", premium: "" },
 };
-export const priceIds = PRICES[paddleEnv];
+export const priceIds = PRICES[stripeMode];
 
 export function planForPrice(priceId: string): "pro" | "premium" | null {
   return priceId && priceId === priceIds.pro ? "pro" : priceId && priceId === priceIds.premium ? "premium" : null;
 }
 
 /**
- * Checkout is open when Paddle is set up, and the live site only takes real payments: a sandbox token on the
+ * Checkout is open when Stripe is set up, and the live site only takes real payments: a test key on the
  * production deployment leaves the plans "available soon", so test keys can never charge (or fail to charge) real people.
  */
-export const paymentsOpen = Boolean(
-  TOKEN && priceIds.pro && priceIds.premium && process.env.PADDLE_API_KEY && (process.env.VERCEL_ENV !== "production" || paddleEnv === "production"),
-);
+export const paymentsOpen = Boolean(KEY && priceIds.pro && priceIds.premium && (process.env.VERCEL_ENV !== "production" || stripeMode === "live"));
 
-/** Client-side settings for Paddle.js, or null while checkout is closed. */
-export function checkoutSettings(): { token: string; env: typeof paddleEnv; prices: Record<"pro" | "premium", string> } | null {
-  return paymentsOpen ? { token: TOKEN, env: paddleEnv, prices: { ...priceIds } } : null;
-}
-
-const API = () => (paddleEnv === "production" ? "https://api.paddle.com" : "https://sandbox-api.paddle.com");
-
-/** One call to Paddle's API with the server key. */
-export async function paddle<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T | null> {
-  const key = process.env.PADDLE_API_KEY;
-  if (!key) return null;
-  try {
-    const res = await fetch(`${API()}${path}`, {
-      method: init.method ?? "GET",
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: init.body === undefined ? undefined : JSON.stringify(init.body),
-      cache: "no-store",
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (!res.ok) {
-      console.error("[paddle]", init.method ?? "GET", path, res.status, (await res.text()).slice(0, 300));
-      return null;
-    }
-    return ((await res.json()) as { data: T }).data;
-  } catch (e) {
-    console.error("[paddle]", path, e instanceof Error ? e.message : e);
-    return null;
-  }
-}
+/** Stripe Managed Payments (Stripe is the seller of record and handles sales tax and VAT). STRIPE_MANAGED_PAYMENTS=off turns it off. */
+export const managedPayments = process.env.STRIPE_MANAGED_PAYMENTS !== "off";
 
 // ---------- the member's plan ----------
 export type Membership = {
   plan: PlanId;
-  /** Paddle's status, or null on Free. */
+  /** Stripe's subscription status, or null on Free. */
   status: string | null;
   periodStart: string | null;
   periodEnd: string | null;
@@ -71,7 +42,8 @@ export type Membership = {
 };
 
 const FREE: Membership = { plan: "free", status: null, periodStart: null, periodEnd: null, cancelAt: null, subscriptionId: null, customerId: null };
-// past_due: Paddle is still retrying the payment, so the plan stays on meanwhile; paused and canceled mean Free.
+// past_due: Stripe is still retrying the payment, so the plan stays on meanwhile; anything else (canceled, unpaid,
+// incomplete, paused) means Free.
 const ACTIVE = new Set(["active", "trialing", "past_due"]);
 
 export async function membership(userId: string): Promise<Membership> {
@@ -79,19 +51,19 @@ export async function membership(userId: string): Promise<Membership> {
     const db = await createClient();
     const { data } = await db
       .from("subscriptions")
-      .select("plan, status, period_start, period_end, cancel_at, paddle_subscription_id, paddle_customer_id")
+      .select("plan, status, period_start, period_end, cancel_at, subscription_id, customer_id")
       .eq("user_id", userId)
       .maybeSingle();
     if (!data) return FREE;
-    const row = data as { plan: PlanId; status: string; period_start: string | null; period_end: string | null; cancel_at: string | null; paddle_subscription_id: string; paddle_customer_id: string };
+    const row = data as { plan: PlanId; status: string; period_start: string | null; period_end: string | null; cancel_at: string | null; subscription_id: string; customer_id: string };
     return {
       plan: ACTIVE.has(row.status) ? row.plan : "free",
       status: row.status,
       periodStart: row.period_start,
       periodEnd: row.period_end,
       cancelAt: row.cancel_at,
-      subscriptionId: row.paddle_subscription_id,
-      customerId: row.paddle_customer_id,
+      subscriptionId: row.subscription_id,
+      customerId: row.customer_id,
     };
   } catch {
     return FREE; // table not there yet (before db/064): everyone is on Free
