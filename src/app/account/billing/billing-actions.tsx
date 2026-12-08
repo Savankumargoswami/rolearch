@@ -4,9 +4,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { changePlan, openPortal } from "./actions";
 
-/** Manage billing (Paddle's portal) and move between Pro and Premium. */
+/** Manage billing (Stripe's customer portal) and move between Pro and Premium. */
 export function BillingActions({ plan, cancelled }: { plan: "pro" | "premium"; cancelled: boolean }) {
-  const router = useRouter();
   const [busy, setBusy] = useState<"" | "portal" | "change">("");
   const [note, setNote] = useState("");
   const other = plan === "pro" ? "premium" : "pro";
@@ -23,20 +22,14 @@ export function BillingActions({ plan, cancelled }: { plan: "pro" | "premium"; c
   }
 
   async function change() {
-    const msg =
-      other === "premium"
-        ? "Move to Premium ($29.99 a month)? You'll pay the difference for the rest of this month now."
-        : "Move to Pro ($19.99 a month)? The unused part of this month's Premium is credited to your next payment.";
-    if (!window.confirm(msg)) return;
     setBusy("change");
     setNote("");
     const r = await changePlan(other);
-    if (r.ok) {
-      setNote("Done. Your plan updates here within a minute.");
-      // replace, not refresh: drops ?welcome=1 so the old checkout "Welcome" note doesn't greet the new plan
-      setTimeout(() => router.replace("/account/billing"), 4000);
-    } else setNote(r.message);
-    setBusy("");
+    if (r.ok) window.location.href = r.url; // Stripe's page shows the price difference and confirms the change
+    else {
+      setNote(r.message);
+      setBusy("");
+    }
   }
 
   return (
@@ -57,7 +50,7 @@ export function BillingActions({ plan, cancelled }: { plan: "pro" | "premium"; c
             disabled={busy !== ""}
             className="inline-flex min-h-12 items-center rounded-full border border-ink/25 px-6 font-medium transition-transform duration-150 hover:border-ink active:scale-[0.96] disabled:opacity-70"
           >
-            {busy === "change" ? "Changing…" : other === "premium" ? "Move to Premium" : "Move to Pro"}
+            {busy === "change" ? "Opening…" : other === "premium" ? "Move to Premium" : "Move to Pro"}
           </button>
         )}
       </div>
@@ -73,7 +66,7 @@ export function BillingActions({ plan, cancelled }: { plan: "pro" | "premium"; c
   );
 }
 
-/** Right after checkout, before Paddle's confirmation has reached us: check again every few seconds. */
+/** Right after checkout, before Stripe's confirmation has reached us: check again every few seconds. */
 export function Activating() {
   const router = useRouter();
   const [tries, setTries] = useState(0);
@@ -94,7 +87,7 @@ export function Activating() {
   );
 }
 
-/** The note after checkout. Takes ?welcome=1 off the address so it doesn't greet the member again on later visits. */
+/** The note after checkout or a plan change. Takes ?welcome / ?changed off the address so it doesn't show again on later visits. */
 export function Welcome({ name }: { name: string }) {
   useEffect(() => {
     window.history.replaceState(null, "", "/account/billing");
@@ -102,6 +95,25 @@ export function Welcome({ name }: { name: string }) {
   return (
     <p role="status" className="mt-6 rounded-2xl bg-signal/15 p-4 font-medium">
       Welcome to {name}. Your new limits are on now.
+    </p>
+  );
+}
+
+/** Back from Stripe's plan-change page: the new plan shows once Stripe's confirmation reaches us, so check a few times. */
+export function Changed() {
+  const router = useRouter();
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    if (tries >= 10) return;
+    const id = setTimeout(() => {
+      router.refresh();
+      setTries((n) => n + 1);
+    }, 3000);
+    return () => clearTimeout(id);
+  }, [tries, router]);
+  return (
+    <p role="status" className="mt-6 rounded-2xl bg-signal/15 p-4 font-medium">
+      {tries < 10 ? "Updating your plan…" : "If your new plan isn't showing yet, refresh in a minute."}
     </p>
   );
 }

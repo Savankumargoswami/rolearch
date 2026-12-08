@@ -39,7 +39,7 @@ const FAQ = [
   },
 ];
 
-/** Plans and prices. Paid plans open Paddle's checkout once payments are set up (src/lib/billing.ts); until then they say "Available soon". */
+/** Plans and prices. Paid plans open Stripe Checkout once payments are set up (src/lib/billing.ts); until then they say "Available soon". */
 export default function PricingPage() {
   return (
     <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 sm:py-14">
@@ -182,7 +182,7 @@ function PlanCard({ plan }: { plan: Plan }) {
         ) : paymentsOpen ? (
           <>
             <PlanButton plan={plan.id === "premium" ? "premium" : "pro"} featured={featured} label={`Choose ${plan.name}`} />
-            <p className={`mt-2 text-center text-sm ${featured ? "text-[#dfe5ec]" : "text-muted"}`}>Cancel anytime. Secure checkout by Paddle.</p>
+            <p className={`mt-2 text-center text-sm ${featured ? "text-[#dfe5ec]" : "text-muted"}`}>Cancel anytime. Secure checkout by Stripe.</p>
           </>
         ) : (
           <>

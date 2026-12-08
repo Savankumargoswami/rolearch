@@ -4,7 +4,7 @@ import { Suspense } from "react";
 import { membership, nextReset, paymentsOpen, usage } from "@/lib/billing";
 import { limitOf, PLANS, usd, type Metered } from "@/lib/plans";
 import { requireMember } from "@/lib/require-member";
-import { BillingActions, Activating, Welcome } from "./billing-actions";
+import { BillingActions, Activating, Changed, Welcome } from "./billing-actions";
 
 export const metadata: Metadata = {
   title: "Plan and billing",
@@ -26,7 +26,7 @@ const day = (iso: string | Date) =>
     timeZone: "UTC",
   });
 
-export default function BillingPage({ searchParams }: { searchParams: Promise<{ welcome?: string }> }) {
+export default function BillingPage({ searchParams }: { searchParams: Promise<{ welcome?: string; changed?: string }> }) {
   return (
     <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6 sm:py-14">
       <h1 className="font-display text-3xl font-semibold tracking-[-0.025em] sm:text-4xl">Plan and billing</h1>
@@ -37,9 +37,9 @@ export default function BillingPage({ searchParams }: { searchParams: Promise<{ 
   );
 }
 
-async function Billing({ searchParams }: { searchParams: Promise<{ welcome?: string }> }) {
+async function Billing({ searchParams }: { searchParams: Promise<{ welcome?: string; changed?: string }> }) {
   const viewer = await requireMember("/account/billing");
-  const [{ welcome }, m] = await Promise.all([searchParams, membership(viewer.id)]);
+  const [{ welcome, changed }, m] = await Promise.all([searchParams, membership(viewer.id)]);
   const used = await usage(viewer.id, m);
   const plan = PLANS.find((p) => p.id === m.plan)!;
 
@@ -53,6 +53,7 @@ async function Billing({ searchParams }: { searchParams: Promise<{ welcome?: str
     <>
       {welcome && m.plan === "free" && <Activating />}
       {welcome && m.plan !== "free" && <Welcome name={plan.name} />}
+      {changed && !welcome && (changed === m.plan ? <Welcome name={plan.name} /> : <Changed />)}
 
       <section aria-labelledby="plan-h" className="mt-6 rounded-3xl border border-line bg-surface p-6 sm:p-7">
         <p className="text-xs font-semibold tracking-[0.14em] text-muted uppercase">Your plan</p>
@@ -100,7 +101,7 @@ async function Billing({ searchParams }: { searchParams: Promise<{ welcome?: str
       </section>
 
       <p className="mt-6 text-sm text-muted">
-        Payments are handled by Paddle, our payment partner. Questions about a charge? Read the{" "}
+        Payments are handled by Stripe, our payment partner. Questions about a charge? Read the{" "}
         <Link href="/refunds" className="underline underline-offset-4 hover:text-ink">
           refund policy
         </Link>{" "}
