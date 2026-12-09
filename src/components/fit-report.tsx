@@ -82,20 +82,23 @@ export function FitReportView({ fit, jobTitle, jobId, interactive = true }: { fi
       )}
 
       <h3 className="mt-5 text-xs font-semibold tracking-[0.14em] text-muted uppercase">{t("fit.scoringTitle")}</h3>
-      <ul className="mt-3 grid gap-x-8 gap-y-4 sm:grid-cols-2">
-        {fit.dimensions.map((d) => (
-          <li key={d.id}>
-            <p className="flex items-baseline justify-between gap-3 text-[0.95rem]">
-              <span className="font-medium">{t(`fit.dim_${d.id}`)}</span>
-              <span className="tabular-nums text-muted">{d.score}/100</span>
-            </p>
-            <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-ink-soft">
-              <span className={`grow-x block h-full rounded-full ${barColor(d.score)}`} style={{ width: `${Math.max(4, d.score)}%` }} />
-            </div>
-            <p className="mt-1 text-sm text-muted">{dimNote(d)}</p>
-          </li>
-        ))}
-      </ul>
+      {/* Two columns only when the card itself is wide (the /ats page), not in the narrow job-page sidebar. */}
+      <div className="@container">
+        <ul className="mt-3 grid gap-x-8 gap-y-4 @lg:grid-cols-2">
+          {fit.dimensions.map((d) => (
+            <li key={d.id} className="min-w-0">
+              <p className="flex items-baseline justify-between gap-3 text-[0.95rem]">
+                <span className="min-w-0 font-medium">{t(`fit.dim_${d.id}`)}</span>
+                <span className="shrink-0 tabular-nums text-muted">{d.score}/100</span>
+              </p>
+              <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-ink-soft">
+                <span className={`grow-x block h-full rounded-full ${barColor(d.score)}`} style={{ width: `${Math.max(4, d.score)}%` }} />
+              </div>
+              <p className="mt-1 text-sm text-muted">{dimNote(d)}</p>
+            </li>
+          ))}
+        </ul>
+      </div>
 
       {fit.blockers.length > 0 && (
         <div className="mt-5 flex gap-3 rounded-2xl bg-[#b4532a]/10 p-4 text-[0.95rem]">
