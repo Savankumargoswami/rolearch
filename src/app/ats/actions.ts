@@ -148,7 +148,7 @@ async function fitFor(found: Extract<Found, { job: unknown }>, resume: AtsDoc, s
       required: required.slice(0, 14),
       preferred: (req?.preferred ?? found.job.preferred ?? []).slice(0, 8),
       certifications: (req?.certifications ?? []).slice(0, 6),
-      years: found.job.years,
+      years: req?.years || found.job.years,
       education: req?.education ?? "none",
     },
     resume,

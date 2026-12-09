@@ -475,21 +475,20 @@ export function fitReport(
   if (juniorRole && have >= Math.max(need, 1) + 6) {
     confirm.push(`This is a junior role and you have ${Math.floor(have)} years of experience: say why it's the right move, since employers may ask about level and pay`);
   }
-  // No screening reading (the job page card): read the posting's own words for where you must live, sponsorship
-  // and citizenship, so those limits show and count without an extra AI call.
-  const text = opts.screening ? null : textEligibility(job.description, [p.location, r.experience.find((e) => e.current)?.location ?? ""].filter(Boolean).join(" · "));
-  if (text) {
-    blockers.push(...text.blockers);
-    confirm.push(...text.confirm);
-  }
-  if (elig.length || opts.screening?.sponsorship === "not_offered" || text?.checks.length) {
-    const pts: number[] = elig.map((i) => (i.status === "pass" ? 1 : i.status === "check" ? 0.6 : 0));
-    if (opts.screening?.sponsorship === "not_offered") pts.push(0.7);
-    if (text) pts.push(...text.checks);
+  // The posting's own words for where you must live, sponsorship and citizenship (no AI call). The location score
+  // always comes from this alone, so a job scores the same in lists, on its page and in the full report; a screening
+  // reading, when there is one, only adds the blockers and checks it found to the lists below.
+  const text = textEligibility(job.description, [p.location, r.experience.find((e) => e.current)?.location ?? ""].filter(Boolean).join(" · "));
+  blockers.push(...text.blockers);
+  confirm.push(...text.confirm);
+  const uniq = (xs: string[]) => [...new Set(xs)];
+  blockers.splice(0, blockers.length, ...uniq(blockers));
+  confirm.splice(0, confirm.length, ...uniq(confirm));
+  if (text.checks.length) {
     dims.push({
       id: "location",
-      score: clamp((pts.reduce((a, b) => a + b, 0) / pts.length) * 100),
-      values: { blockers: elig.filter((i) => i.status === "blocker").length + (text?.blockers.length ?? 0), checks: confirm.length },
+      score: clamp((text.checks.reduce((a, b) => a + b, 0) / text.checks.length) * 100),
+      values: { blockers: text.blockers.length + elig.filter((i) => i.status === "blocker").length, checks: confirm.length },
     });
   }
 
@@ -526,7 +525,7 @@ export function fitReport(
       ? "insufficient"
       : score < 40 || blockers.length >= 2 || coreShare < 0.3 || confirmedGaps >= 3
         ? "poor"
-        : score >= 75 && blockers.length === 0 && coreMissing === 0 && !text?.hard
+        : score >= 75 && blockers.length === 0 && coreMissing === 0 && !text.hard
           ? "strong"
           : score >= 55 && blockers.length <= 1 && !farShortYears
             ? "potential"

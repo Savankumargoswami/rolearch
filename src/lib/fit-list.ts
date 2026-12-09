@@ -2,6 +2,7 @@
 // by actual fit (Strong / Potential / Stretch / Poor) and say why. Uses each job's stored requirements (one batched
 // request, no AI calls); jobs whose posting hasn't been read yet fall back to their skill tags.
 import "server-only";
+import { getJobText } from "@/data/db";
 import type { JobLite } from "@/data/types";
 import { fitReport, type FitReport, type Verdict } from "./fit";
 import { loadBadges, loadCorrections } from "./fit-data";
@@ -31,15 +32,21 @@ export async function fitReportsFor(jobs: JobLite[], viewer: AccountProfile | nu
   const out = new Map<string, FitReport>();
   if (!viewer || !hasProfile(viewer) || !jobs.length) return out;
   const db = await createClient();
-  const [reqs, badges, corrections] = await Promise.all([storedRequirements(jobs.map((j) => j.id)), loadBadges(db, viewer.id), loadCorrections(db, viewer.id)]);
-  for (const job of jobs) {
+  // Each job's own description (cached and shared with its page), so a list scores a job exactly as its page does.
+  const [reqs, badges, corrections, texts] = await Promise.all([
+    storedRequirements(jobs.map((j) => j.id)),
+    loadBadges(db, viewer.id),
+    loadCorrections(db, viewer.id),
+    Promise.all(jobs.map((j) => getJobText(j.id).catch(() => ""))),
+  ]);
+  for (const [i, job] of jobs.entries()) {
     const req = reqs.get(job.id);
     const required = (req?.required.length ? req.required : job.skills).slice(0, 14);
     if (!required.length) continue;
     const f = fitReport(
       {
         title: job.title,
-        description: `${job.title}\n${job.company}`,
+        description: texts[i] || `${job.title}\n${job.company}`,
         required,
         preferred: (req?.preferred ?? []).slice(0, 8),
         certifications: (req?.certifications ?? []).slice(0, 6),
