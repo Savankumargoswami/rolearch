@@ -12,7 +12,7 @@ export const stripeMode: "test" | "live" = KEY.startsWith("sk_live_") || KEY.sta
 /** Price ids (not secret) for each plan, per Stripe mode. */
 const PRICES: Record<typeof stripeMode, Record<"pro" | "premium", string>> = {
   test: { pro: "price_1UkFrhIy5T5KVh8baaMNHvhZ", premium: "price_1UkFszIy5T5KVh8bb9nUDt6Y" },
-  live: { pro: "", premium: "" },
+  live: { pro: "price_1UkdftRAgrr1LAS8mXbL61QZ", premium: "price_1UkdgmRAgrr1LAS8szRuODQM" },
 };
 export const priceIds = PRICES[stripeMode];
 
