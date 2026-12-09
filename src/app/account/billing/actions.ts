@@ -38,6 +38,8 @@ export async function startCheckout(plan: "pro" | "premium"): Promise<CheckoutSt
       client_reference_id: viewer.id,
       "subscription_data[metadata][user_id]": viewer.id,
       allow_promotion_codes: true,
+      // a 100%-off code brings the total to $0: then Checkout doesn't ask for a card
+      payment_method_collection: "if_required",
       success_url: `${site}/account/billing?welcome=1`,
       cancel_url: `${site}/pricing`,
     },
