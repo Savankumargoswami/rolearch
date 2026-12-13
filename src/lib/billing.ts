@@ -46,9 +46,12 @@ const FREE: Membership = { plan: "free", status: null, periodStart: null, period
 // incomplete, paused) means Free.
 const ACTIVE = new Set(["active", "trialing", "past_due"]);
 
-export async function membership(userId: string): Promise<Membership> {
+/** Db: the phone app passes its own signed-in client (it has no cookies); the website uses the cookie session. */
+type Db = Awaited<ReturnType<typeof createClient>>;
+
+export async function membership(userId: string, client?: Db): Promise<Membership> {
   try {
-    const db = await createClient();
+    const db = client ?? (await createClient());
     const { data } = await db
       .from("subscriptions")
       .select("plan, status, period_start, period_end, cancel_at, subscription_id, customer_id")
@@ -125,9 +128,9 @@ export async function countPlanUse(userId: string, key: "ats" | "tailor" | "lett
 }
 
 /** Interview preparation: included or not, no monthly count. */
-export async function canPrep(userId: string): Promise<Gate> {
+export async function canPrep(userId: string, client?: Db): Promise<Gate> {
   if (!limitsOn()) return { ok: true };
-  const m = await membership(userId);
+  const m = await membership(userId, client);
   return limitOf(m.plan, "prep") > 0 ? { ok: true } : blocked(m, "prep", 0);
 }
 
@@ -149,10 +152,10 @@ export async function canStartBadge(userId: string, skill: string, level: string
 }
 
 /** This month's use of each counted feature, for the billing page. */
-export async function usage(userId: string, m: Membership): Promise<Record<"ats" | "tailor" | "letter" | "badge", number>> {
+export async function usage(userId: string, m: Membership, client?: Db): Promise<Record<"ats" | "tailor" | "letter" | "badge", number>> {
   const out = { ats: 0, tailor: 0, letter: 0, badge: 0 };
   try {
-    const db = await createClient();
+    const db = client ?? (await createClient());
     const since = monthStart(m).toISOString();
     const [rows, badges] = await Promise.all([
       db.from("plan_usage").select("kind").eq("user_id", userId).gte("at", since).limit(5000),

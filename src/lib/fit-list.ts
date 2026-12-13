@@ -6,7 +6,8 @@ import { getJobText } from "@/data/db";
 import type { JobLite } from "@/data/types";
 import { fitReport, type FitReport, type Verdict } from "./fit";
 import { loadBadges, loadCorrections } from "./fit-data";
-import { storedRequirements } from "./job-requirements";
+import { jobRequirements, storedRequirements } from "./job-requirements";
+import type { ProfileData } from "./profile-schema";
 import type { AccountProfile } from "./profile";
 import { SKILLS } from "./skill-tests";
 import { createClient } from "./supabase/server";
@@ -59,6 +60,34 @@ export async function fitReportsFor(jobs: JobLite[], viewer: AccountProfile | nu
     out.set(job.id, f);
   }
   return out;
+}
+
+/**
+ * The full fit report for one job page (the website's job page and the phone app use this). Reads the posting's own
+ * requirements (stored after the first read), never the screening questions, so it costs no extra AI call per view.
+ */
+export async function jobFit(
+  db: Awaited<ReturnType<typeof createClient>>,
+  userId: string,
+  profile: ProfileData,
+  job: Pick<JobLite, "id" | "title" | "skills" | "years">,
+  description: string,
+): Promise<FitReport> {
+  const req = await jobRequirements(job, description);
+  const [badges, corrections] = await Promise.all([loadBadges(db, userId), loadCorrections(db, userId)]);
+  return fitReport(
+    {
+      title: job.title,
+      description,
+      required: (req?.required.length ? req.required : job.skills).slice(0, 14),
+      preferred: (req?.preferred ?? []).slice(0, 8),
+      certifications: (req?.certifications ?? []).slice(0, 6),
+      years: req?.years || job.years,
+      education: req?.education ?? "none",
+    },
+    profile,
+    { badges, corrections, tests: SKILLS, source: req?.required.length ? "stored" : "tags" },
+  );
 }
 
 /** Fit for each job (by id) for the signed-in member; empty when there's no member or no profile yet. */

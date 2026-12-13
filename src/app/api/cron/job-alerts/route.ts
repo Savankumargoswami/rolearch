@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import webpush from "web-push";
 import { t } from "@/i18n";
 import { once } from "@/lib/job-runs";
+import { expoPush } from "@/lib/messaging";
 import { dataKey } from "@/lib/supabase/data-key";
 import { supabaseUrl } from "@/lib/supabase/server";
 
@@ -46,8 +47,10 @@ async function run() {
   webpush.setVapidDetails("mailto:noreply@rolearch.com", publicKey, privateKey);
 
   const recipients = (await rpc<Recipient[]>("push_recipients", { p_secret })).filter((r) => r.target_role);
+  // Phones with the Rolearch app and job alerts on (db/067); none until that's run.
+  const phones = (await rpc<{ token: string; target_role: string | null }[]>("app_job_alert_recipients", { p_secret }).catch(() => [])).filter((r) => r.target_role);
   const roles = new Map<string, string>(); // lowercased -> as the member wrote it
-  for (const r of recipients) if (!roles.has(r.target_role!.toLowerCase())) roles.set(r.target_role!.toLowerCase(), r.target_role!);
+  for (const r of [...recipients, ...phones]) if (!roles.has(r.target_role!.toLowerCase())) roles.set(r.target_role!.toLowerCase(), r.target_role!);
   const counts = new Map<string, number>();
   for (const [key, role] of roles) counts.set(key, await newJobs(role).catch(() => 0));
 
@@ -58,14 +61,7 @@ async function run() {
   for (let i = 0; i < queue.length; i += 20) {
     await Promise.all(
       queue.slice(i, i + 20).map(async (r) => {
-        const role = roles.get(r.target_role!.toLowerCase())!;
-        const n = counts.get(role.toLowerCase())!;
-        const payload = JSON.stringify({
-          title: n === 1 ? t("jobAlerts.pushTitleOne", { role }) : t("jobAlerts.pushTitleMany", { n: n >= LOOK ? `${LOOK}+` : n, role }),
-          body: t("jobAlerts.pushBody"),
-          url: `/jobs?q=${encodeURIComponent(role)}&sort=newest&utm_source=push&utm_medium=notification&utm_campaign=job-alert`,
-          tag: "job-alert",
-        });
+        const payload = JSON.stringify(alertFor(r.target_role!));
         try {
           await webpush.sendNotification({ endpoint: r.endpoint, keys: { p256dh: r.p256dh, auth: r.auth } }, payload, { TTL: DAY / 1000, urgency: "normal" });
           sent.push(r.endpoint);
@@ -78,7 +74,26 @@ async function run() {
     );
   }
   if (sent.length || gone.length) await rpc("push_sent", { p_secret, p_sent: sent, p_gone: gone });
-  return NextResponse.json({ ok: true, devices: recipients.length, roles: roles.size, sent: sent.length, removed: gone.length, failed });
+
+  const phoneQueue = phones.filter((r) => (counts.get(r.target_role!.toLowerCase()) ?? 0) > 0);
+  const app = phoneQueue.length
+    ? await expoPush(phoneQueue.map((r) => ({ to: r.token, ...alertFor(r.target_role!), channel: "jobs" as const }))).catch((e) => {
+        console.error("[job-alerts] phone send failed:", e instanceof Error ? e.message : e);
+        return { sent: 0, gone: 0 };
+      })
+    : { sent: 0, gone: 0 };
+  return NextResponse.json({ ok: true, devices: recipients.length, phones: phones.length, roles: roles.size, sent: sent.length, phoneSent: app.sent, removed: gone.length + app.gone, failed });
+
+  function alertFor(target: string) {
+    const role = roles.get(target.toLowerCase())!;
+    const n = counts.get(role.toLowerCase())!;
+    return {
+      title: n === 1 ? t("jobAlerts.pushTitleOne", { role }) : t("jobAlerts.pushTitleMany", { n: n >= LOOK ? `${LOOK}+` : n, role }),
+      body: t("jobAlerts.pushBody"),
+      url: `/jobs?q=${encodeURIComponent(role)}&sort=newest&utm_source=push&utm_medium=notification&utm_campaign=job-alert`,
+      tag: "job-alert",
+    };
+  }
 }
 
 // At most once per day: Vercel Schedules can deliver a run twice (lib/job-runs.ts).

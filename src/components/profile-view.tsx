@@ -1,4 +1,4 @@
-import { ArrowUpRight, BadgeCheck, Camera, CircleAlert, CircleCheck, FileUp, Globe, Pencil } from "lucide-react";
+import { ArrowUpRight, BadgeCheck, Camera, CircleAlert, CircleCheck, FileUp, Globe, Lock, MessageCircle, Pencil } from "lucide-react";
 import { SkillGlyph } from "@/components/skill-chip";
 import Link from "next/link";
 import { signOut } from "@/app/auth/actions";
@@ -31,11 +31,13 @@ type Props = {
   posts: Post[];
   viewerId: string;
   canPost?: boolean;
+  /** Someone else's profile with messaging on: true when you follow each other, false when not (yet). */
+  canMessage?: boolean;
 };
 
 /** A member's profile as a portfolio: a greeting hero, what they do, proficiency and verified badges, experience,
  *  career, projects, certifications, education, posts and a contact band. */
-export async function ProfileView({ account, mode, social, posts, viewerId, canPost = false }: Props) {
+export async function ProfileView({ account, mode, social, posts, viewerId, canPost = false, canMessage }: Props) {
   const own = mode === "own";
   const { profile: p } = account;
   const r = p.resume;
@@ -127,6 +129,15 @@ export async function ProfileView({ account, mode, social, posts, viewerId, canP
             ) : (
               <FollowButton profileId={account.id} initialFollowing={social.isFollowing} light />
             )}
+            {!own && canMessage === true && (
+              <Link
+                href={`/messages/${account.id}`}
+                className="inline-flex min-h-12 items-center gap-2 rounded-full bg-ink px-6 font-medium text-paper transition-[background-color,transform] duration-200 hover:bg-ink-hover active:scale-[0.96]"
+              >
+                <MessageCircle aria-hidden="true" className="size-4" />
+                {t("inbox.message")}
+              </Link>
+            )}
             {portfolio && (
               <a
                 href={portfolio.url}
@@ -143,6 +154,12 @@ export async function ProfileView({ account, mode, social, posts, viewerId, canP
               {t("profile.contactNav")}
             </a>
           </div>
+          {!own && canMessage === false && (
+            <p className="rise mt-3 flex items-center gap-1.5 text-sm text-muted" style={{ "--delay": "320ms" } as React.CSSProperties}>
+              <Lock aria-hidden="true" className="size-3.5" />
+              {t("inbox.messageLocked")}
+            </p>
+          )}
           <dl className="rise mt-8 flex flex-wrap gap-x-8 gap-y-3" style={{ "--delay": "360ms" } as React.CSSProperties}>
             <Count n={social.posts} label={t("social.posts")} />
             <Count n={social.followers} label={t("social.followers")} />

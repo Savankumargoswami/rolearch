@@ -1,7 +1,8 @@
-import { LogIn, UserRound } from "lucide-react";
+import { Bell, LogIn, MessageCircle, UserRound } from "lucide-react";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { t } from "@/i18n";
+import { inboxCounts, messagingOn } from "@/lib/messaging";
 import { authConfigured, createClient } from "@/lib/supabase/server";
 import { type MenuItem, MobileMenu } from "./mobile-menu";
 import { NavLink } from "./nav-link";
@@ -64,8 +65,20 @@ export async function HeaderAccount() {
   else items.splice(1, 0, { href: "/hire/talent", label: t("nav.talent"), icon: "talent" });
   if (!company) items.push({ href: "/account/billing", label: t("nav.billing"), icon: "billing" });
   items.push({ href: "/account/privacy", label: t("nav.privacy"), icon: "privacy" });
+  const counts = messagingOn ? await inboxCounts(supabase) : null;
+  if (counts) items.unshift({ href: "/messages", label: t("nav.messages"), icon: "messages", count: counts.messages }, { href: "/notifications", label: t("nav.notifications"), icon: "notifications", count: counts.notifications });
   return (
     <>
+      {counts && (
+        <>
+          <IconLink href="/notifications" label={t("nav.notifications")} count={counts.notifications}>
+            <Bell aria-hidden="true" className="size-5" />
+          </IconLink>
+          <IconLink href="/messages" label={t("nav.messages")} count={counts.messages}>
+            <MessageCircle aria-hidden="true" className="size-5" />
+          </IconLink>
+        </>
+      )}
       <NavLink href="/account" className={buttonClass}>
         <UserRound aria-hidden="true" className="size-4" />
         <span className="hidden min-[400px]:inline">{t("nav.profile")}</span>
@@ -73,5 +86,24 @@ export async function HeaderAccount() {
       </NavLink>
       <MobileMenu items={items} />
     </>
+  );
+}
+
+/** A round icon button with an unread count. */
+function IconLink({ href, label, count, children }: { href: string; label: string; count: number; children: React.ReactNode }) {
+  const shown = count > 9 ? "9+" : String(count);
+  return (
+    <Link
+      href={href}
+      aria-label={count ? `${label} (${count})` : label}
+      className="relative grid size-11 shrink-0 place-items-center rounded-full text-ink transition-colors duration-200 hover:bg-ink-soft max-sm:hidden"
+    >
+      {children}
+      {count > 0 && (
+        <span aria-hidden="true" className="absolute top-1 right-0.5 grid h-[1.15rem] min-w-[1.15rem] place-items-center rounded-full bg-signal px-1 text-[0.68rem] font-semibold tabular-nums text-ink ring-2 ring-paper">
+          {shown}
+        </span>
+      )}
+    </Link>
   );
 }

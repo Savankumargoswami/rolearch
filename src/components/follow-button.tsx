@@ -1,12 +1,16 @@
 "use client";
 
 import { UserCheck, UserPlus } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { setFollow } from "@/app/posts/actions";
 import { t } from "@/i18n";
 
 /** Follow / Following toggle. Updates right away and rolls back if saving fails. */
-export function FollowButton({ profileId, initialFollowing, light = false }: { profileId: string; initialFollowing: boolean; light?: boolean }) {
+/** label: text for the not-following state ("Follow back" on notifications). Following or unfollowing refreshes the
+ *  page, so anything that depends on it (the Message button) updates. */
+export function FollowButton({ profileId, initialFollowing, light = false, label }: { profileId: string; initialFollowing: boolean; light?: boolean; label?: string }) {
+  const router = useRouter();
   const [following, setFollowing] = useState(initialFollowing);
   const [error, setError] = useState("");
   const [pending, start] = useTransition();
@@ -20,7 +24,7 @@ export function FollowButton({ profileId, initialFollowing, light = false }: { p
       if (!res.ok) {
         setFollowing(!next);
         setError(res.message);
-      }
+      } else router.refresh();
     });
   }
 
@@ -36,7 +40,7 @@ export function FollowButton({ profileId, initialFollowing, light = false }: { p
         }`}
       >
         {following ? <UserCheck aria-hidden="true" className="size-4" /> : <UserPlus aria-hidden="true" className="size-4" />}
-        {following ? t("social.following") : t("social.follow")}
+        {following ? t("social.following") : (label ?? t("social.follow"))}
       </button>
       {error && (
         <p role="alert" className={`text-sm ${light ? "text-signal-ink" : "text-signal"}`}>

@@ -7,13 +7,9 @@ import { Avatar } from "@/components/avatar";
 import { t, type MessageKey } from "@/i18n";
 import { count, postedAgo } from "@/lib/format";
 import { FUNNEL, STAGES, applicationsFor, companyJob, daysSince, events, jobStats, viewsFor, type ApplicationRow, type JobStats } from "@/lib/hiring";
-import { getJob, getJobText } from "@/data/db";
-import { fitReport, type Verdict } from "@/lib/fit";
-import { jobRequirements } from "@/lib/job-requirements";
-import type { ProfileData } from "@/lib/profile-schema";
-import { withDefaults } from "@/lib/profile-schema";
+import type { Verdict } from "@/lib/fit";
+import { pipelineFits } from "@/lib/hire-core";
 import { requireMember } from "@/lib/require-member";
-import { SKILLS } from "@/lib/skill-tests";
 import { createClient } from "@/lib/supabase/server";
 import { CompanyGate } from "../../company-gate";
 import { JobStatusButton, StageMenu } from "../../pipeline-controls";
@@ -41,31 +37,8 @@ async function Manage({ params, searchParams }: { params: PageProps<"/hire/jobs/
   const [apps, views] = await Promise.all([applicationsFor(db, viewer.id, [id]), viewsFor(db, [id])]);
   const history = await events(db, apps.map((a) => a.id));
   const stats = jobStats(apps, views, history);
-  // RoleArch JobFit for every applicant, from their application snapshot, the job's own requirements and their
-  // proctored skill badges, so the pipeline ranks people on evidence rather than on the score saved at apply time.
-  const fits = new Map<string, { score: number; verdict: Verdict }>();
-  const full = await getJob(id);
-  if (full && apps.length) {
-    const text = await getJobText(id);
-    const req = await jobRequirements(full, text);
-    const { data: badgeRows } = await db.from("skill_badges").select("user_id,skill,level").in("user_id", [...new Set(apps.map((a) => a.applicantId))]);
-    for (const a of apps) {
-      const f = fitReport(
-        {
-          title: full.title,
-          description: text || full.summary,
-          required: (req?.required.length ? req.required : full.skills).slice(0, 14),
-          preferred: (req?.preferred ?? []).slice(0, 8),
-          certifications: (req?.certifications ?? []).slice(0, 6),
-          years: req?.years || full.years,
-          education: req?.education ?? "none",
-        },
-        withDefaults({ headline: a.snapshot.headline, location: a.snapshot.location, resume: (a.snapshot.resume as ProfileData["resume"]) ?? undefined }),
-        { badges: (badgeRows ?? []).filter((b) => b.user_id === a.applicantId), tests: SKILLS, source: req?.required.length ? "stored" : "tags" },
-      );
-      fits.set(a.id, { score: f.score, verdict: f.verdict });
-    }
-  }
+  // RoleArch JobFit for every applicant (src/lib/hire-core.ts, shared with the phone app).
+  const fits = await pipelineFits(db, id, apps);
   const days = daysSince(job.postedAt);
 
   return (

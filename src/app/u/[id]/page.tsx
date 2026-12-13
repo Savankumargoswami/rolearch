@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { ProfileView } from "@/components/profile-view";
 import { t } from "@/i18n";
+import { canMessage, messagingOn } from "@/lib/messaging";
 import { loadProfile } from "@/lib/profile";
 import { listPosts, loadSocial, viewerId } from "@/lib/social";
 import { createClient } from "@/lib/supabase/server";
@@ -28,10 +29,10 @@ async function Member({ params }: { params: Promise<{ id: string }> }) {
   if (me === id) redirect("/account");
   const account = await loadProfile(id);
   if (!account) notFound();
-  const [social, posts] = await Promise.all([loadSocial(supabase, id, me), listPosts(supabase, { authorId: id }, 20)]);
+  const [social, posts, open] = await Promise.all([loadSocial(supabase, id, me), listPosts(supabase, { authorId: id }, 20), messagingOn ? canMessage(supabase, id) : Promise.resolve(undefined)]);
   return (
     <>
-      <ProfileView account={account} mode="public" social={social} posts={posts} viewerId={me} />
+      <ProfileView account={account} mode="public" social={social} posts={posts} viewerId={me} canMessage={open} />
     </>
   );
 }

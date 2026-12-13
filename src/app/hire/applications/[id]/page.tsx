@@ -9,12 +9,8 @@ import { ResumeView } from "@/components/resume-view";
 import { ApplicantSkillTests } from "@/components/skill-badges";
 import { t, type MessageKey } from "@/i18n";
 import { STD_FIELDS } from "@/lib/application-form";
-import { getJob, getJobText } from "@/data/db";
-import { fitReport } from "@/lib/fit";
-import { loadBadges } from "@/lib/fit-data";
+import { applicantFit } from "@/lib/hire-core";
 import { application, companyJob, events, type EventRow } from "@/lib/hiring";
-import { jobRequirements } from "@/lib/job-requirements";
-import { SKILLS } from "@/lib/skill-tests";
 import type { ProfileData } from "@/lib/profile-schema";
 import { withDefaults } from "@/lib/profile-schema";
 import { requireMember } from "@/lib/require-member";
@@ -53,25 +49,8 @@ async function Applicant({ params }: { params: PageProps<"/hire/applications/[id
   const history = (await events(db, [app.id])).get(app.id) ?? [];
   const s = app.snapshot;
   const resume = withDefaults({ resume: (s.resume as ProfileData["resume"]) ?? undefined }).resume;
-  // JobFit for the employer: the same evidence-backed report the candidate sees, from the application snapshot, the
-  // job's own requirements and the candidate's proctored Rolearch skill badges (no candidate-private corrections).
-  const [full, text, badges] = await Promise.all([getJob(app.jobId), getJobText(app.jobId), loadBadges(db, app.applicantId)]);
-  const req = full ? await jobRequirements(full, text) : null;
-  const fit = full
-    ? fitReport(
-        {
-          title: full.title,
-          description: text || full.summary,
-          required: (req?.required.length ? req.required : full.skills).slice(0, 14),
-          preferred: (req?.preferred ?? []).slice(0, 8),
-          certifications: (req?.certifications ?? []).slice(0, 6),
-          years: req?.years || full.years,
-          education: req?.education ?? "none",
-        },
-        withDefaults({ headline: s.headline, location: s.location, resume: (s.resume as ProfileData["resume"]) ?? undefined }),
-        { badges, tests: SKILLS, source: req?.required.length ? "stored" : "tags" },
-      )
-    : null;
+  // JobFit for the employer: the same evidence-backed report the candidate sees (src/lib/hire-core.ts).
+  const fit = await applicantFit(db, app);
   // Work authorization and sponsorship are the answers screeners look at first, so they get their own row.
   const keyLabels = new Map(STD_FIELDS.filter((f) => f.id === "workAuth" || f.id === "sponsorship").map((f) => [f.label, f.id === "workAuth" ? "Authorized to work" : "Needs sponsorship"]));
   const keyAnswers = app.answers.filter((a) => keyLabels.has(a.q));

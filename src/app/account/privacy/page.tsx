@@ -1,9 +1,12 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { t } from "@/i18n";
+import { blockedMembers, loadNotifyPrefs, messagingOn } from "@/lib/messaging";
 import { sharesOutcomes } from "@/lib/outcome-data";
 import { isProfileHidden } from "@/lib/profile";
 import { requireMember } from "@/lib/require-member";
+import { createClient } from "@/lib/supabase/server";
+import { MessagingSettings } from "./messaging-settings";
 import { OutcomeSharing } from "./outcome-sharing";
 import { PrivacyControls } from "./privacy-controls";
 import { ProfileVisibility } from "./profile-visibility";
@@ -39,10 +42,21 @@ async function Gate() {
       <div className="mt-6">
         <ProfileVisibility initial={await isProfileHidden(viewer.id)} />
       </div>
+      {messagingOn && (
+        <div className="mt-6">
+          <Messaging />
+        </div>
+      )}
       <div className="mt-6">
         <OutcomeSharing initial={await sharesOutcomes(viewer.id)} />
       </div>
       <PrivacyControls />
     </>
   );
+}
+
+async function Messaging() {
+  const supabase = await createClient();
+  const [prefs, blocked] = await Promise.all([loadNotifyPrefs(supabase), blockedMembers(supabase)]);
+  return <MessagingSettings prefs={prefs} blocked={blocked} />;
 }

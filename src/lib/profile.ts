@@ -72,6 +72,12 @@ export async function isProfileHidden(id: string): Promise<boolean> {
   return !error && Boolean((data as { hidden?: boolean } | null)?.hidden);
 }
 
+/** A member's own profile read with a client that acts as them (the phone app's token client). */
+export async function accountFor(db: Awaited<ReturnType<typeof createClient>>, id: string, email: string): Promise<AccountProfile> {
+  const { data } = await db.from("profiles").select(COLUMNS).eq("id", id).single();
+  return toAccount(id, email, data);
+}
+
 /** The signed-in member's profile, or null for visitors. Cached per request so page sections can share it. */
 export const loadViewer = cache(async (): Promise<AccountProfile | null> => {
   const store = await cookies();
