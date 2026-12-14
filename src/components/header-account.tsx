@@ -1,4 +1,5 @@
 import { Bell, LogIn, MessageCircle, UserRound } from "lucide-react";
+import { NumberPop } from "@/components/micro";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { t } from "@/i18n";
@@ -101,7 +102,7 @@ function IconLink({ href, label, count, children }: { href: string; label: strin
       {children}
       {count > 0 && (
         <span aria-hidden="true" className="absolute top-1 right-0.5 grid h-[1.15rem] min-w-[1.15rem] place-items-center rounded-full bg-signal px-1 text-[0.68rem] font-semibold tabular-nums text-ink ring-2 ring-paper">
-          {shown}
+          <NumberPop value={shown} />
         </span>
       )}
     </Link>

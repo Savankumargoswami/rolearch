@@ -21,7 +21,7 @@ export type Post = {
   /** Hiring posts: the role, place and way of working the review read from the post. */
   hiring?: Hiring | null;
   /** Hiring posts: whether the viewer said they're interested, and (on the viewer's own posts) who did. */
-  interest?: { mine: boolean; count: number; people: { id: string; name: string; headline: string }[] };
+  interest?: { mine: boolean; count: number; people: { id: string; name: string; headline: string; avatarUrl: string }[] };
   /** Hiring posts that match the viewer's profile (role and place). */
   matches?: boolean;
 };
@@ -113,14 +113,14 @@ async function withInterest(supabase: Supabase, posts: Post[]): Promise<Post[]> 
   const me = await viewerId(supabase);
   const { data } = await supabase
     .from("post_interest")
-    .select("post_id, user_id, person:profiles!post_interest_user_id_fkey(id, full_name, headline)")
+    .select("post_id, user_id, person:profiles!post_interest_user_id_fkey(id, full_name, headline, avatar_url)")
     .in("post_id", ids)
     .limit(1000);
-  const rows = (data ?? []) as unknown as { post_id: string; user_id: string; person: { id: string; full_name: string; headline: string } | null }[];
+  const rows = (data ?? []) as unknown as { post_id: string; user_id: string; person: { id: string; full_name: string; headline: string; avatar_url: string | null } | null }[];
   return posts.map((p) => {
     if (p.kind !== "hiring") return p;
     const mine = rows.filter((r) => r.post_id === p.id);
-    const people = p.author.id === me ? mine.filter((r) => r.person).map((r) => ({ id: r.person!.id, name: r.person!.full_name || "Rolearch member", headline: r.person!.headline ?? "" })) : [];
+    const people = p.author.id === me ? mine.filter((r) => r.person).map((r) => ({ id: r.person!.id, name: r.person!.full_name || "Rolearch member", headline: r.person!.headline ?? "", avatarUrl: r.person!.avatar_url ?? "" })) : [];
     return { ...p, interest: { mine: mine.some((r) => r.user_id === me), count: people.length, people } };
   });
 }

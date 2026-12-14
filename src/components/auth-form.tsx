@@ -1,5 +1,6 @@
 "use client";
 
+import { Shake } from "@/components/micro";
 import { MailCheck, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -92,9 +93,11 @@ export function AuthFormInner({
       )}
 
       {(state.message || linkError || oauthError) && (
-        <p role="alert" className="mt-5 rounded-xl border border-signal-ink/30 bg-[#fbf3e7] px-4 py-3 text-[0.95rem]">
-          {state.message ?? (oauthError ? t("auth.errOauth") : t("auth.errLink"))}
-        </p>
+        <Shake trigger={state.message ? state : null}>
+          <p role="alert" className="mt-5 rounded-xl border border-signal-ink/30 bg-[#fbf3e7] px-4 py-3 text-[0.95rem]">
+            {state.message ?? (oauthError ? t("auth.errOauth") : t("auth.errLink"))}
+          </p>
+        </Shake>
       )}
       {state.unconfirmed && <ResendConfirmation email={state.unconfirmed} next={next} initialWait={0} />}
 
@@ -191,16 +194,18 @@ export function Field({
       <label htmlFor={id} className="text-[0.95rem] font-medium">
         {label}
       </label>
-      <input
-        id={id}
-        name={name}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={describedBy}
-        className={`h-12 rounded-xl border bg-surface px-4 text-[1rem] outline-none transition-[border-color,box-shadow] duration-200 focus:border-ink focus:shadow-[0_0_0_3px_rgba(14,31,47,0.12)] ${
-          error ? "border-signal-ink" : "border-line"
-        }`}
-        {...input}
-      />
+      <Shake trigger={error}>
+        <input
+          id={id}
+          name={name}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={describedBy}
+          className={`h-12 w-full rounded-xl border bg-surface px-4 text-[1rem] outline-none transition-[border-color,box-shadow] duration-200 focus:border-ink focus:shadow-[0_0_0_3px_rgba(14,31,47,0.12)] ${
+            error ? "border-signal-ink" : "border-line"
+          }`}
+          {...input}
+        />
+      </Shake>
       {hint && (
         <p id={`${id}-hint`} className="text-sm text-muted">
           {hint}

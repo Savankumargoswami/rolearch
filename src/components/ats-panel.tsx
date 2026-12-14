@@ -1,5 +1,6 @@
 "use client";
 
+import { ShimmerText } from "@/components/micro";
 import { resumeText } from "@/lib/ats";
 import { ApplicationChecklist } from "./application-checklist";
 import { applyChoices, evidenceProblem, replaceText, sectionLabel, unsupported, withEvidence, workEvidence, type SkillEvidence } from "@/lib/tailor-evidence";
@@ -259,7 +260,7 @@ export function AtsPanel({ target, jobTitle, company, signedIn, hasProfile, next
           className="inline-flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-full bg-ink px-5 font-medium text-paper transition-colors duration-200 hover:bg-ink-hover disabled:cursor-not-allowed disabled:opacity-50"
         >
           {checking ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <ScanSearch aria-hidden="true" className="size-4" />}
-          {checking ? (tab === "upload" ? t("ats.reading") : t("ats.checking")) : t("ats.check")}
+          {checking ? <ShimmerText className="[--mx-band:#e0a35b]">{tab === "upload" ? t("ats.reading") : t("ats.checking")}</ShimmerText> : t("ats.check")}
         </button>
       </div>
 

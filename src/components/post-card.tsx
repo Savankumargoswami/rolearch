@@ -1,4 +1,5 @@
 import { ArrowUpRight, BookOpen, BriefcaseBusiness, ChartColumn, FolderGit2, Megaphone, Sparkles } from "lucide-react";
+import { AvatarGroup } from "@/components/micro";
 import Image from "next/image";
 import Link from "next/link";
 import { t } from "@/i18n";
@@ -52,9 +53,7 @@ export function PostCard({ post, viewerId, index = 0 }: { post: Post; viewerId: 
           <Link href={profile} className="font-semibold hover:underline">
             {post.author.name}
           </Link>
-          <p className="truncate text-sm text-muted">
-            {[post.author.headline, post.ago].filter(Boolean).join(" · ")}
-          </p>
+          <p className="truncate text-sm text-muted">{[post.author.headline, post.ago].filter(Boolean).join(" · ")}</p>
         </div>
         <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-ink-soft px-2.5 py-1 text-xs font-semibold">
           <Icon aria-hidden="true" className="size-3.5 text-signal-ink" />
@@ -92,7 +91,13 @@ export function PostCard({ post, viewerId, index = 0 }: { post: Post; viewerId: 
               rel="noopener noreferrer"
               className={`relative block bg-ink-soft ${n === 1 ? "aspect-[16/10]" : n === 3 && i === 0 ? "row-span-2 aspect-auto" : "aspect-square"}`}
             >
-              <Image src={src} alt={t("posts.imageAlt", { n: i + 1 })} fill sizes="(min-width: 768px) 640px, 100vw" className="object-cover transition-transform duration-500 hover:scale-[1.03]" />
+              <Image
+                src={src}
+                alt={t("posts.imageAlt", { n: i + 1 })}
+                fill
+                sizes="(min-width: 768px) 640px, 100vw"
+                className="object-cover transition-transform duration-500 hover:scale-[1.03]"
+              />
             </a>
           ))}
         </div>
@@ -121,6 +126,15 @@ export function PostCard({ post, viewerId, index = 0 }: { post: Post; viewerId: 
       {post.kind === "hiring" && post.author.id === viewerId && (
         <div className="mt-3 rounded-xl bg-ink-soft p-3 text-sm">
           <p className="font-medium">{post.interest?.count ? t("posts.interestCount", { n: post.interest.count }) : t("posts.interestNone")}</p>
+          {(post.interest?.people.length ?? 0) > 0 && (
+            <AvatarGroup className="mt-2">
+              {post.interest!.people.slice(0, 6).map((p) => (
+                <Link key={p.id} href={`/u/${p.id}`} title={p.name} aria-label={p.name}>
+                  <Avatar url={p.avatarUrl} name={p.name} size={36} />
+                </Link>
+              ))}
+            </AvatarGroup>
+          )}
           {(post.interest?.people.length ?? 0) > 0 && (
             <ul className="mt-2 flex flex-col gap-1">
               {post.interest!.people.map((p) => (

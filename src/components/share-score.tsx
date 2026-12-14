@@ -1,5 +1,6 @@
 "use client";
 
+import { IconSwap, TextSwap, toast } from "@/components/micro";
 import { Check, Download, Link2, Loader2, Share2 } from "lucide-react";
 import { useState, useTransition } from "react";
 import { shareLink } from "@/app/ats/actions";
@@ -29,6 +30,7 @@ export function ShareScore({ before, after, title }: { before: number | null; af
     try {
       await navigator.clipboard.writeText(`${text} ${url}`);
       setCopied(true);
+      toast(t("share.copied"));
       setTimeout(() => setCopied(false), 2000);
     } catch {
       /* clipboard blocked; the link is still shown */
@@ -60,8 +62,8 @@ export function ShareScore({ before, after, title }: { before: number | null; af
               WhatsApp
             </a>
             <button type="button" onClick={copy} className={btn}>
-              {copied ? <Check aria-hidden="true" className="size-4" /> : <Link2 aria-hidden="true" className="size-4" />}
-              {copied ? t("share.copied") : t("share.copy")}
+              <IconSwap on={copied} off={<Link2 className="size-4" />} onIcon={<Check className="size-4" />} />
+              <TextSwap text={copied ? t("share.copied") : t("share.copy")} />
             </button>
             <a className={btn} href={`${new URL(url).pathname}/card.png`} download="rolearch-ats-score.png">
               <Download aria-hidden="true" className="size-4" />

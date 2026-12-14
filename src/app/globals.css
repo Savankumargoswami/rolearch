@@ -591,3 +591,471 @@ textarea {
 .prose-article li::marker {
   color: var(--color-signal-ink);
 }
+
+/* ---------- Micro-interactions (src/components/micro.tsx). Each one switches off under reduced motion. ---------- */
+/* 1. 3D tilt: the card leans toward the pointer and catches light where it is. Only with a mouse. */
+.mx-tilt {
+  transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  transition: transform 500ms var(--ease-out-soft);
+  transform-style: preserve-3d;
+  position: relative;
+}
+.mx-tilt[data-active] {
+  transition-duration: 120ms;
+}
+.mx-tilt::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(22rem circle at var(--gx, 50%) var(--gy, 50%), rgb(255 255 255 / 0.35), transparent 60%);
+  opacity: 0;
+  transition: opacity 300ms ease;
+}
+.mx-tilt[data-active]::after {
+  opacity: 1;
+}
+
+/* 2. Number pop-in: a changed digit rises into place from below. */
+@keyframes mx-digit {
+  from { transform: translateY(0.6em); opacity: 0; filter: blur(3px); }
+}
+.mx-digit {
+  display: inline-block;
+  animation: mx-digit 420ms var(--ease-out-soft) both;
+}
+
+/* 3. Text state swaps, 6. icon swap: the old state leaves softly while the new one arrives. */
+.mx-stack {
+  display: inline-grid;
+  vertical-align: bottom;
+}
+.mx-stack > * {
+  grid-area: 1 / 1;
+}
+@keyframes mx-swap-in {
+  from { transform: translateY(0.45em); opacity: 0; filter: blur(4px); }
+}
+@keyframes mx-swap-out {
+  to { transform: translateY(-0.35em); opacity: 0; filter: blur(4px); }
+}
+.mx-swap-in { animation: mx-swap-in 320ms var(--ease-out-soft) both; }
+.mx-swap-out { animation: mx-swap-out 160ms ease-in both; }
+.mx-icon {
+  display: inline-grid;
+  place-items: center;
+}
+.mx-icon > * {
+  grid-area: 1 / 1;
+  transition: opacity 300ms cubic-bezier(0.2, 0, 0, 1), scale 300ms cubic-bezier(0.2, 0, 0, 1), filter 300ms cubic-bezier(0.2, 0, 0, 1);
+}
+.mx-icon > [data-off] {
+  opacity: 0;
+  scale: 0.25;
+  filter: blur(4px);
+}
+
+/* 5. Gooey plus: the + melts into its actions (an SVG goo filter joins the blobs while they move). */
+.mx-goo {
+  position: relative;
+  display: inline-block;
+}
+.mx-goo-blobs {
+  position: absolute;
+  inset: 0;
+  filter: url(#mx-goo);
+}
+.mx-goo-blob {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: 999px;
+  background: var(--color-ink);
+  transition: translate 560ms cubic-bezier(0.34, 1.4, 0.64, 1);
+  transition-delay: calc(var(--i) * 45ms);
+}
+.mx-goo-item {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 3.5rem;
+  height: 3.5rem;
+  display: grid;
+  place-items: center;
+  color: var(--color-paper);
+  border-radius: 999px;
+  opacity: 0;
+  scale: 0.5;
+  transition: translate 560ms cubic-bezier(0.34, 1.4, 0.64, 1), opacity 200ms ease, scale 300ms var(--ease-out-soft);
+  transition-delay: calc(var(--i) * 45ms);
+  pointer-events: none;
+}
+.mx-goo[data-open] .mx-goo-blob,
+.mx-goo[data-open] .mx-goo-item {
+  translate: 0 calc(var(--i) * -4.25rem);
+}
+.mx-goo[data-open] .mx-goo-item {
+  opacity: 1;
+  scale: 1;
+  pointer-events: auto;
+  transition-delay: calc(var(--i) * 45ms + 120ms);
+}
+.mx-goo-plus {
+  position: relative;
+  transition: rotate 400ms var(--ease-out-soft);
+}
+.mx-goo[data-open] .mx-goo-plus {
+  rotate: 135deg;
+}
+
+/* 7. Success check: the ring draws, then the tick, then a small pop. */
+.mx-success circle {
+  stroke-dasharray: 160;
+  stroke-dashoffset: 160;
+  animation: mx-draw 600ms var(--ease-out-soft) forwards;
+}
+.mx-success path {
+  stroke-dasharray: 40;
+  stroke-dashoffset: 40;
+  animation: mx-draw 360ms 420ms var(--ease-out-soft) forwards;
+}
+.mx-success {
+  animation: mx-pop 360ms 680ms var(--ease-out-soft) both;
+}
+@keyframes mx-draw { to { stroke-dashoffset: 0; } }
+@keyframes mx-pop { 50% { scale: 1.12; } }
+
+/* 8. Avatar group: on hover the faces fan apart and the one you point at lifts. */
+.mx-avatars {
+  display: flex;
+}
+.mx-avatars > * {
+  margin-left: -0.6rem;
+  transition: margin 380ms var(--ease-out-soft), translate 300ms var(--ease-out-soft), scale 300ms var(--ease-out-soft);
+  box-shadow: 0 0 0 2px var(--color-paper);
+  border-radius: 999px;
+  position: relative;
+}
+.mx-avatars > :first-child { margin-left: 0; }
+@media (hover: hover) {
+  .mx-avatars:hover > :not(:first-child) { margin-left: 0.15rem; }
+  .mx-avatars > :hover { translate: 0 -4px; scale: 1.08; z-index: 1; }
+}
+
+/* 9. Card stack: three cards rest stacked and fan out on hover. */
+.mx-cards {
+  position: relative;
+  display: grid;
+}
+.mx-cards > * {
+  grid-area: 1 / 1;
+  transition: translate 500ms var(--ease-out-soft), rotate 500ms var(--ease-out-soft), scale 500ms var(--ease-out-soft);
+}
+.mx-cards > :nth-child(1) { z-index: 3; }
+.mx-cards > :nth-child(2) { translate: 0 -10px; scale: 0.95; z-index: 2; }
+.mx-cards > :nth-child(3) { translate: 0 -20px; scale: 0.9; z-index: 1; }
+@media (hover: hover) {
+  .mx-cards:hover > :nth-child(1) { rotate: -4deg; translate: -14% 4px; }
+  .mx-cards:hover > :nth-child(2) { rotate: 0deg; translate: 0 -14px; scale: 0.98; }
+  .mx-cards:hover > :nth-child(3) { rotate: 4deg; translate: 14% 4px; scale: 0.96; }
+}
+
+/* 10. Error state shake. */
+@keyframes mx-shake {
+  15% { translate: -7px 0; }
+  30% { translate: 6px 0; }
+  45% { translate: -4px 0; }
+  60% { translate: 3px 0; }
+  75% { translate: -1px 0; }
+}
+.mx-shake { animation: mx-shake 420ms ease-out both; }
+
+/* 11. Input clear: the cleared letters float off and dissolve. */
+@keyframes mx-dissolve {
+  to { opacity: 0; filter: blur(6px); transform: translate(var(--dx), var(--dy)) scale(0.8); }
+}
+.mx-ghost span {
+  display: inline-block;
+  white-space: pre;
+  animation: mx-dissolve 520ms var(--ease-out-soft) forwards;
+  animation-delay: calc(var(--i) * 14ms);
+}
+
+/* 12. Skeleton loader and reveal. */
+.mx-skel {
+  border-radius: 0.6rem;
+  background: linear-gradient(100deg, rgb(14 31 47 / 0.06) 30%, rgb(255 255 255 / 0.55) 50%, rgb(14 31 47 / 0.06) 70%) 0 0 / 300% 100%;
+  animation: mx-skel 1.4s ease-in-out infinite;
+}
+@keyframes mx-skel { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@keyframes mx-reveal { from { opacity: 0; transform: translateY(8px); filter: blur(6px); } }
+.mx-reveal { animation: mx-reveal 600ms var(--ease-out-soft) both; }
+
+/* 13. Text reveal: words arrive one after another out of a soft blur. */
+.mx-words > span {
+  display: inline-block;
+  white-space: pre;
+  animation: mx-reveal 700ms var(--ease-out-soft) both;
+  animation-delay: calc(var(--d, 0ms) + var(--i) * 60ms);
+}
+
+/* 14. Shimmer text: a band of light runs across the words while something works. */
+.mx-shimmer {
+  background: linear-gradient(100deg, currentColor 40%, var(--mx-band, rgb(255 255 255 / 0.95)) 50%, currentColor 60%) 0 0 / 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: mx-shimmer 2s linear infinite;
+}
+@keyframes mx-shimmer { from { background-position: 100% 0; } to { background-position: -150% 0; } }
+
+/* 15. Organic shimmer: slow amber and blue light drifting inside a box, for longer AI work. */
+.mx-organic {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+.mx-organic::before,
+.mx-organic::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  width: 70%;
+  aspect-ratio: 1;
+  border-radius: 42% 58% 61% 39% / 45% 39% 61% 55%;
+  filter: blur(28px);
+  opacity: 0.55;
+}
+.mx-organic::before {
+  background: rgb(224 163 91 / 0.7);
+  left: -15%;
+  top: -30%;
+  animation: mx-blob 7s ease-in-out infinite alternate;
+}
+.mx-organic::after {
+  background: rgb(59 110 165 / 0.55);
+  right: -15%;
+  bottom: -35%;
+  animation: mx-blob 9s ease-in-out infinite alternate-reverse;
+}
+@keyframes mx-blob {
+  50% { border-radius: 58% 42% 38% 62% / 55% 61% 39% 45%; translate: 25% 20%; rotate: 60deg; }
+  100% { border-radius: 45% 55% 49% 51% / 38% 52% 48% 62%; translate: 10% 45%; rotate: 140deg; }
+}
+
+/* 16. Dropdown menu morph: the button itself grows into the menu. */
+.mx-morph {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 40;
+  clip-path: inset(0 0 calc(100% - var(--bh)) calc(100% - var(--bw)) round calc(var(--bh) / 2));
+  opacity: 0;
+  pointer-events: none;
+  transition: clip-path 420ms var(--ease-out-soft), opacity 160ms ease 260ms;
+}
+.mx-morph[data-open] {
+  clip-path: inset(0 0 0 0 round 1.1rem);
+  opacity: 1;
+  pointer-events: auto;
+  transition: clip-path 460ms var(--ease-out-soft), opacity 80ms ease;
+}
+.mx-morph > * {
+  opacity: 0;
+  translate: 0 -4px;
+  transition: opacity 160ms ease, translate 300ms var(--ease-out-soft);
+}
+.mx-morph[data-open] > * {
+  opacity: 1;
+  translate: 0 0;
+  transition-delay: calc(120ms + var(--i, 0) * 30ms);
+}
+
+/* 17. Toasts. */
+.mx-toasts {
+  position: fixed;
+  z-index: 60;
+  bottom: max(1rem, env(safe-area-inset-bottom));
+  left: 50%;
+  translate: -50% 0;
+  display: grid;
+  gap: 0.5rem;
+  justify-items: center;
+  pointer-events: none;
+}
+.mx-toast {
+  pointer-events: auto;
+  animation: mx-toast-in 420ms cubic-bezier(0.34, 1.3, 0.64, 1) both;
+}
+.mx-toast[data-leaving] {
+  animation: mx-toast-out 180ms ease-in both;
+}
+@keyframes mx-toast-in { from { opacity: 0; transform: translateY(16px) scale(0.96); filter: blur(4px); } }
+@keyframes mx-toast-out { to { opacity: 0; transform: translateY(8px) scale(0.98); } }
+
+/* 18. Like button: the heart squeezes, pops and throws a ring. */
+@keyframes mx-like {
+  0% { scale: 1; }
+  25% { scale: 0.8; }
+  60% { scale: 1.25; }
+  100% { scale: 1; }
+}
+@keyframes mx-ring {
+  from { opacity: 0.9; scale: 0.4; }
+  to { opacity: 0; scale: 1.9; }
+}
+.mx-like[data-on] .mx-like-heart { animation: mx-like 480ms var(--ease-out-soft); }
+.mx-like-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  border: 2px solid #e0567a;
+  opacity: 0;
+  pointer-events: none;
+}
+.mx-like[data-on] .mx-like-ring { animation: mx-ring 520ms 80ms ease-out; }
+
+/* 19. Learn more hover: the underline draws in and the arrow steps forward. */
+.mx-more {
+  background: linear-gradient(currentColor, currentColor) 0 100% / 0 1.5px no-repeat;
+  transition: background-size 380ms var(--ease-out-soft);
+  text-decoration: none;
+}
+.mx-more svg {
+  transition: translate 300ms var(--ease-out-soft);
+}
+.mx-more:hover,
+.mx-more:focus-visible {
+  background-size: 100% 1.5px;
+}
+.mx-more:hover svg,
+.mx-more:focus-visible svg {
+  translate: 4px 0;
+}
+
+/* 20. Checkbox check: the box fills and the tick draws itself. */
+.mx-check {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0;
+  border-radius: 0.4rem;
+  border: 1.5px solid rgb(14 31 47 / 0.45);
+  background: rgb(255 255 255 / 0.7) no-repeat center / 0.9rem;
+  cursor: pointer;
+  transition: background-color 200ms ease, border-color 200ms ease, scale 150ms ease;
+}
+.mx-check:active { scale: 0.92; }
+.mx-check:checked {
+  background-color: var(--color-ink);
+  border-color: var(--color-ink);
+  animation: mx-tick 320ms var(--ease-out-soft);
+}
+@keyframes mx-tick { 50% { scale: 1.12; } }
+.mx-check-wrap {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+.mx-check-wrap svg {
+  position: absolute;
+  width: 0.85rem;
+  height: 0.85rem;
+  pointer-events: none;
+  stroke: var(--color-paper);
+  stroke-dasharray: 20;
+  stroke-dashoffset: 20;
+  transition: stroke-dashoffset 260ms var(--ease-out-soft);
+}
+.mx-check:checked + svg {
+  stroke-dashoffset: 0;
+  transition-delay: 80ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mx-tilt { transform: none; }
+  .mx-digit, .mx-swap-in, .mx-swap-out, .mx-shake, .mx-reveal, .mx-words > span, .mx-toast, .mx-success, .mx-success circle, .mx-success path { animation-duration: 1ms !important; animation-delay: 0ms !important; }
+  .mx-skel, .mx-shimmer, .mx-organic::before, .mx-organic::after { animation: none; }
+  .mx-shimmer { -webkit-text-fill-color: currentColor; background: none; }
+}
+
+/* 16 (header menu): the panel grows out of the Menu button, then its rows settle in one after another. */
+.mx-menu-morph {
+  animation: mx-menu-open 440ms var(--ease-out-soft) both;
+}
+.mx-menu-morph > li {
+  animation: mx-row-in 360ms var(--ease-out-soft) both;
+  animation-delay: calc(90ms + min(var(--i, 0), 10) * 22ms);
+}
+@keyframes mx-menu-open {
+  from {
+    clip-path: inset(0 0 calc(100% - 2.75rem) calc(100% - 2.75rem) round 1.4rem);
+    translate: 0 -3.25rem;
+    opacity: 0.4;
+  }
+  to {
+    clip-path: inset(0 round 1rem);
+    translate: 0 0;
+    opacity: 1;
+  }
+}
+@keyframes mx-row-in {
+  from { opacity: 0; translate: 0 -4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mx-menu-morph, .mx-menu-morph > li { animation: none; }
+}
+
+/* 19 (everywhere): a link or button ending in an arrow steps the arrow forward on hover. */
+:is(a, button) > .lucide-arrow-right,
+:is(a, button) > .lucide-arrow-up-right {
+  transition: translate 300ms var(--ease-out-soft);
+}
+@media (hover: hover) {
+  :is(a, button):hover > .lucide-arrow-right { translate: 4px 0; }
+  [dir="rtl"] :is(a, button):hover > .lucide-arrow-right { translate: -4px 0; }
+  :is(a, button):hover > .lucide-arrow-up-right { translate: 2px -2px; }
+}
+
+/* 20 (everywhere): plain checkboxes fill and draw their tick from left to right. */
+input[type="checkbox"]:not(.sr-only, [role="switch"], .mx-check) {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  width: 1.2rem;
+  height: 1.2rem;
+  border-radius: 0.38rem;
+  border: 1.5px solid rgb(14 31 47 / 0.45);
+  background: rgb(255 255 255 / 0.7) no-repeat 0.16rem 50% / 0 0.8rem;
+  cursor: pointer;
+  vertical-align: -0.2em;
+  transition: background-color 200ms ease, border-color 200ms ease, scale 150ms ease;
+}
+input[type="checkbox"]:not(.sr-only, [role="switch"], .mx-check):active { scale: 0.92; }
+input[type="checkbox"]:not(.sr-only, [role="switch"], .mx-check):checked {
+  background-color: var(--color-ink);
+  border-color: var(--color-ink);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23f4f5f1' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-7'/%3E%3C/svg%3E");
+  background-size: 0.8rem 0.8rem;
+  animation: mx-tick-draw 300ms var(--ease-out-soft), mx-tick 320ms var(--ease-out-soft);
+}
+input[type="checkbox"]:disabled { cursor: not-allowed; opacity: 0.5; }
+@keyframes mx-tick-draw { from { background-size: 0 0.8rem; } }
+@media (prefers-reduced-motion: reduce) {
+  input[type="checkbox"]:checked { animation: none !important; }
+}
+
+/* 12 (everywhere): the site's loading placeholders shimmer instead of pulsing. */
+.animate-pulse.bg-ink-soft {
+  background: linear-gradient(100deg, rgb(14 31 47 / 0.06) 30%, rgb(255 255 255 / 0.55) 50%, rgb(14 31 47 / 0.06) 70%) 0 0 / 300% 100%;
+  animation: mx-skel 1.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse.bg-ink-soft { animation: none; }
+}

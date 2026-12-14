@@ -1,6 +1,7 @@
 "use client";
 
-import { Check, CircleCheck, Pencil } from "lucide-react";
+import { confetti, Shake, SuccessCheck } from "@/components/micro";
+import { Check, Pencil } from "lucide-react";
 import Link from "next/link";
 import { useId, useState, useTransition } from "react";
 import { t } from "@/i18n";
@@ -31,8 +32,8 @@ export function ApplyForm({ jobId, company, form, prefill, resume }: { jobId: st
   if (done) {
     return (
       <div role="status" className="mt-6 rounded-2xl border border-line bg-signal/20 p-5">
-        <p className="flex items-center gap-2 font-medium">
-          <CircleCheck aria-hidden="true" className="size-5" />
+        <p className="flex items-center gap-3 font-medium">
+          <SuccessCheck size={40} className="shrink-0 text-ink" />
           {t("apply.done")}
         </p>
         <Link href="/tracker" className="mt-3 inline-flex min-h-11 items-center rounded-full bg-ink px-5 font-medium text-paper hover:bg-ink-hover">
@@ -78,7 +79,10 @@ export function ApplyForm({ jobId, company, form, prefill, resume }: { jobId: st
     setError("");
     start(async () => {
       const res = await applyToJob(jobId, v);
-      if (res.ok) setDone(true);
+      if (res.ok) {
+        setDone(true);
+        confetti();
+      }
       else setError(res.message);
     });
   };
@@ -183,9 +187,11 @@ export function ApplyForm({ jobId, company, form, prefill, resume }: { jobId: st
       </div>
 
       {error && (
-        <p role="alert" className="mt-4 rounded-xl border border-[#b4532a]/50 bg-[#b4532a]/5 p-4">
-          {error}
-        </p>
+        <Shake trigger={error}>
+          <p role="alert" className="mt-4 rounded-xl border border-[#b4532a]/50 bg-[#b4532a]/5 p-4">
+            {error}
+          </p>
+        </Shake>
       )}
 
       <div className="mt-5 flex justify-between gap-3">

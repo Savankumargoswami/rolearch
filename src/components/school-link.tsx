@@ -1,5 +1,6 @@
 "use client";
 
+import { IconSwap, TextSwap } from "@/components/micro";
 import { Check, Copy } from "lucide-react";
 import { useId, useState } from "react";
 
@@ -56,8 +57,8 @@ export function SchoolLink() {
         onClick={copy}
         className="mt-3 inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full bg-ink px-5 text-sm font-medium text-paper transition-colors duration-200 hover:bg-ink-hover active:scale-[0.96]"
       >
-        {copied ? <Check aria-hidden="true" className="size-4" /> : <Copy aria-hidden="true" className="size-4" />}
-        {copied ? "Copied" : "Copy link"}
+        <IconSwap on={copied} off={<Copy className="size-4" />} onIcon={<Check className="size-4" />} />
+        <TextSwap text={copied ? "Copied" : "Copy link"} />
       </button>
       <p className="sr-only" aria-live="polite">
         {copied ? "Link copied" : ""}

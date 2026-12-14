@@ -1,4 +1,5 @@
 import { BadgeCheck, CircleCheck, CircleX, ExternalLink, GraduationCap, ShieldAlert } from "lucide-react";
+import { Celebrate } from "@/components/micro";
 import { FreeLearningCard } from "@/components/free-learning";
 import { LocalTime } from "@/components/local-time";
 import { testResources } from "@/data/learning";
@@ -53,6 +54,7 @@ async function Result({ params }: { params: Promise<{ id: string }> }) {
       </h1>
       <Outcome attempt={attempt} own={own} />
       {own && attempt.status !== "in_progress" && !attempt.passed && <Prepare skill={attempt.skill} />}
+      {own && attempt.passed && attempt.submitted_at && <Celebrate since={attempt.submitted_at} />}
       {own && attempt.passed && <BadgeShare attemptId={attempt.id} skill={skillName(attempt.skill)} level={levelName(attempt.level)} issued={attempt.submitted_at ?? attempt.started_at} />}
       {own ? <p className="mt-6 text-sm text-muted">{t("skills.privateNote")}</p> : <CompanyReview attempt={attempt} />}
     </>

@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Bricolage_Grotesque, Geist } from "next/font/google";
 import { SiteAnalytics } from "@/components/analytics";
+import { Toaster } from "@/components/micro";
 import { ServiceWorker } from "@/components/service-worker";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
@@ -52,6 +53,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <SiteFooter />
         <SiteAnalytics />
         <ServiceWorker />
+        <Toaster />
       </body>
     </html>
   );

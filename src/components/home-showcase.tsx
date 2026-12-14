@@ -1,5 +1,6 @@
 // What Rolearch does differently, shown rather than told: the five core features (A to E), each with a live sample of
 // the real screen, built from the same components the product uses. Sample data is labelled as such.
+import { Tilt } from "@/components/micro";
 import { ArrowRight, Bookmark, Briefcase, Building2, Check, Flag, Hammer, Map as MapIcon, MapPin, Telescope, X } from "lucide-react";
 import Link from "next/link";
 import { PathNetwork } from "@/app/gaps/path-network";
@@ -72,8 +73,9 @@ const BLOCKS: Block[] = [
 /** A sample screen: its title and the "Sample" label share one row, then the content. */
 function Sample({ title, sub, children, dark = false }: { title: string; sub?: string; children: React.ReactNode; dark?: boolean }) {
   return (
-    <div
-      className={`@container overflow-hidden rounded-3xl p-5 sm:p-6 ${
+    <Tilt max={4} className="rounded-3xl">
+      <div
+        className={`@container overflow-hidden rounded-3xl p-5 sm:p-6 ${
         dark
           ? "glass-ink text-paper"
           : "border border-line bg-surface shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_1px_2px_rgba(14,31,47,0.06),0_24px_60px_-16px_rgba(14,31,47,0.22)]"
@@ -89,7 +91,8 @@ function Sample({ title, sub, children, dark = false }: { title: string; sub?: s
         </span>
       </div>
       {children}
-    </div>
+      </div>
+    </Tilt>
   );
 }
 

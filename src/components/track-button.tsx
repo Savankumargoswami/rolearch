@@ -1,6 +1,7 @@
 "use client";
 
-import { ArrowUpRight, Bookmark, Check } from "lucide-react";
+import { IconSwap, TextSwap, toast } from "@/components/micro";
+import { ArrowUpRight, Bookmark, BookmarkCheck, Check } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { trackJob, untrackJob } from "@/app/tracker/actions";
@@ -25,14 +26,15 @@ export function TrackButton({ id, status }: { id: string; status: string | null 
           const res = tracked ? await untrackJob(id) : await trackJob(id, "saved");
           if (res.ok) {
             setCurrent(tracked ? null : "saved");
+            toast(tracked ? t("tracker.removedToast") : t("tracker.savedToast"));
             router.refresh();
-          }
+          } else toast(t("tracker.errToast"), "error");
         })
       }
       className="inline-flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-full border border-ink px-5 font-medium transition-colors duration-200 hover:bg-ink-soft disabled:cursor-default disabled:hover:bg-transparent"
     >
-      <Bookmark aria-hidden="true" className={`size-4 transition-transform duration-200 ${tracked ? "scale-110 fill-ink" : ""}`} strokeWidth={1.75} />
-      {tracked ? t("tracker.saved") : t("tracker.save")}
+      <IconSwap on={tracked} off={<Bookmark className="size-4" strokeWidth={1.75} />} onIcon={<BookmarkCheck className="size-4 fill-ink text-paper" strokeWidth={1.75} />} />
+      <TextSwap text={tracked ? t("tracker.saved") : t("tracker.save")} />
     </button>
   );
 }

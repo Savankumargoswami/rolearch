@@ -862,6 +862,7 @@ const en = {
     other: "Other",
   },
   search: {
+    clear: "Clear search",
     title: "Search",
     label: "Search people and jobs",
     placeholder: "Search people, skills or job roles",
@@ -1229,6 +1230,9 @@ const en = {
     withdrawn: "Application withdrawn.",
     save: "Save to tracker",
     saved: "In your tracker",
+    savedToast: "Saved to your tracker",
+    removedToast: "Removed from your tracker",
+    errToast: "Couldn’t save that. Try again.",
     errSave: "We couldn't update your tracker. Try again.",
     errNotReady: "This part of the application manager is still being switched on. Try again later.",
     managerTitle: "AI application manager",

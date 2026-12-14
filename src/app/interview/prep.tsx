@@ -1,5 +1,6 @@
 "use client";
 
+import { OrganicShimmer, ShimmerText, Skeleton } from "@/components/micro";
 import { ArrowUpRight, Lightbulb, Loader2, MessagesSquare, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useState, useTransition } from "react";
@@ -37,7 +38,7 @@ export function InterviewPrep({ jobId, title, company }: { jobId: string; title:
             className="mt-4 inline-flex min-h-12 cursor-pointer items-center gap-2 rounded-full bg-signal px-6 font-medium text-ink hover:bg-[#ebb877] disabled:cursor-wait disabled:opacity-70"
           >
             {busy ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <Sparkles aria-hidden="true" className="size-4" />}
-            {busy ? t("interview.generating") : t("interview.generate")}
+            {busy ? <ShimmerText className="[--mx-band:#fff7ea]">{t("interview.generating")}</ShimmerText> : t("interview.generate")}
           </button>
         )}
         {error && (
@@ -46,8 +47,17 @@ export function InterviewPrep({ jobId, title, company }: { jobId: string; title:
           </p>
         )}
       </div>
+      {busy && !questions && (
+        <OrganicShimmer className="mt-6 flex flex-col gap-3 rounded-2xl border border-line bg-surface p-5">
+          <Skeleton className="h-5 w-3/4" />
+          <Skeleton className="h-4 w-full" />
+          <Skeleton className="h-4 w-5/6" />
+          <Skeleton className="mt-3 h-5 w-2/3" />
+          <Skeleton className="h-4 w-11/12" />
+        </OrganicShimmer>
+      )}
       {questions && (
-        <ol className="mt-6 flex flex-col gap-5">
+        <ol className="mx-reveal mt-6 flex flex-col gap-5">
           {questions.map((q, i) => (
             <li key={i}>
               <QuestionCard n={i + 1} q={q} jobId={jobId} />
@@ -112,7 +122,7 @@ function QuestionCard({ n, q, jobId }: { n: number; q: PrepQuestion; jobId: stri
         className="mt-2 inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full bg-ink px-5 text-sm font-medium text-paper hover:bg-ink-hover disabled:cursor-not-allowed disabled:opacity-50"
       >
         {busy ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <MessagesSquare aria-hidden="true" className="size-4" />}
-        {busy ? t("interview.checking") : t("interview.check")}
+        {busy ? <ShimmerText className="[--mx-band:#e0a35b]">{t("interview.checking")}</ShimmerText> : t("interview.check")}
       </button>
       {error && (
         <p role="alert" className="mt-2 text-sm text-[#b4532a]">

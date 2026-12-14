@@ -32,18 +32,20 @@ export function MobileMenu({ items }: { items: MenuItem[] }) {
         aria-label={t("nav.menu")}
         className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-full border border-line bg-surface px-2.5 text-[0.95rem] text-ink transition-colors duration-200 hover:border-ink sm:px-4 [&::-webkit-details-marker]:hidden"
       >
-        <Menu aria-hidden="true" className="size-5 group-open:hidden" />
-        <X aria-hidden="true" className="hidden size-5 group-open:block" />
+        <span className="mx-icon" aria-hidden="true">
+          <Menu className="size-5 group-open:scale-25 group-open:opacity-0 group-open:blur-[4px]" />
+          <X className="size-5 scale-25 opacity-0 blur-[4px] group-open:scale-100 group-open:opacity-100 group-open:blur-none" />
+        </span>
         <span className="hidden sm:inline">{t("nav.menu")}</span>
         {/* On phones the bell and messages icons live in this menu, so it carries their unread dot. */}
         {items.some((l) => l.count) && <span aria-hidden="true" className="-ms-1 size-2 rounded-full bg-signal sm:hidden" />}
       </summary>
       {/* Solid, not glass: the header already blurs, and a blur nested inside it can't see the page, so a see-through panel let page text show through. */}
-      <ul className="absolute end-0 top-13 z-30 max-h-[calc(100dvh-5rem)] w-[min(17rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain rounded-2xl border border-line bg-[#fbfbf9] p-2 shadow-[0_18px_40px_-18px_rgba(14,31,47,0.45)]">
-        {items.map((l) => {
+      <ul className="mx-menu-morph absolute end-0 top-13 z-30 max-h-[calc(100dvh-5rem)] w-[min(17rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain rounded-2xl border border-line bg-[#fbfbf9] p-2 shadow-[0_18px_40px_-18px_rgba(14,31,47,0.45)]">
+        {items.map((l, i) => {
           const Icon = ICONS[l.icon];
           return (
-            <li key={l.href}>
+            <li key={l.href} style={{ "--i": i } as React.CSSProperties}>
               <Link
                 href={l.href}
                 onClick={close}

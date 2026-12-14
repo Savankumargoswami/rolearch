@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { TextReveal } from "@/components/micro";
 import { ArrowDown, ArrowRight, Check, ScanSearch } from "lucide-react";
 import { CANDIDATE_FEATURES, EMPLOYER_FEATURES } from "@/lib/features";
 import Link from "next/link";
@@ -80,10 +81,10 @@ export default async function Home() {
         {/* Hero */}
         <section className="mx-auto max-w-6xl px-4 pt-12 sm:px-6 sm:pt-20">
           <h1
-            className="rise max-w-[15ch] font-display text-[2.6rem] font-semibold leading-[1.02] tracking-[-0.035em] text-balance sm:text-6xl lg:text-[4.6rem]"
+            className="max-w-[15ch] font-display text-[2.6rem] font-semibold leading-[1.02] tracking-[-0.035em] text-balance sm:text-6xl lg:text-[4.6rem]"
             style={{ fontVariationSettings: '"opsz" 96' }}
           >
-            {t("hero.title")}
+            <TextReveal text={t("hero.title")} />
           </h1>
           <p className="rise mt-5 max-w-[52ch] text-lg text-muted text-pretty sm:text-xl" style={{ "--delay": "90ms" } as React.CSSProperties}>
             {t("hero.lead")}

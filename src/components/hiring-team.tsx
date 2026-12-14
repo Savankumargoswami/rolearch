@@ -1,5 +1,6 @@
 "use client";
 
+import { IconSwap, TextSwap, toast } from "@/components/micro";
 import { Check, Copy, UsersRound } from "lucide-react";
 import { useState } from "react";
 
@@ -24,14 +25,21 @@ export function HiringTeam({ title, company }: { title: string; company: string 
   const message = `Hi [Name], I just applied for the ${title} role at ${company}. My background in [your most relevant experience] lines up well with what the team is looking for. Would you be open to a quick chat, or could you point me to the right person on the team? Thank you!`;
   const links = [
     { label: `Recruiters at ${company}`, href: search(`recruiter ${company}`) },
-    { label: `${role} managers at ${company}`, href: search(`${role} manager ${company}`) },
-    { label: `The ${role} team at ${company} (for a referral)`, href: search(`${role} ${company}`) },
+    {
+      label: `${role} managers at ${company}`,
+      href: search(`${role} manager ${company}`),
+    },
+    {
+      label: `The ${role} team at ${company} (for a referral)`,
+      href: search(`${role} ${company}`),
+    },
   ];
 
   async function copy() {
     try {
       await navigator.clipboard.writeText(message);
       setCopied(true);
+      toast("Message copied");
       setTimeout(() => setCopied(false), 2000);
     } catch {}
   }
@@ -55,8 +63,8 @@ export function HiringTeam({ title, company }: { title: string; company: string 
       <div className="mt-3 rounded-xl bg-ink-soft p-3 text-sm">
         <p className="leading-relaxed">{message}</p>
         <button type="button" onClick={copy} className="mt-2 inline-flex min-h-9 cursor-pointer items-center gap-1.5 font-medium underline underline-offset-4">
-          {copied ? <Check aria-hidden="true" className="size-4" /> : <Copy aria-hidden="true" className="size-4" />}
-          {copied ? "Copied" : "Copy message"}
+          <IconSwap on={copied} off={<Copy className="size-4" />} onIcon={<Check className="size-4" />} />
+          <TextSwap text={copied ? "Copied" : "Copy message"} />
         </button>
       </div>
     </section>
