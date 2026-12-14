@@ -7,6 +7,7 @@ import type { Post } from "@/lib/social";
 import { Avatar } from "./avatar";
 import { DeletePostButton } from "./delete-post-button";
 import { InterestButton } from "./interest-button";
+import { SafetyMenu } from "./safety-menu";
 
 const KIND = {
   project: { icon: FolderGit2, label: "posts.kindProject" },
@@ -44,7 +45,7 @@ export function PostCard({ post, viewerId, index = 0 }: { post: Post; viewerId: 
   const n = post.images.length;
   const profile = post.author.id ? `/u/${post.author.id}` : "/jobs";
   return (
-    <article className="rise rounded-2xl border border-line bg-surface p-4 sm:p-5" style={{ "--delay": `${Math.min(index, 6) * 60}ms` } as React.CSSProperties}>
+    <article className="rise relative rounded-2xl has-[[aria-expanded=true]]:z-10 border border-line bg-surface p-4 sm:p-5" style={{ "--delay": `${Math.min(index, 6) * 60}ms` } as React.CSSProperties}>
       <header className="flex items-start gap-3">
         <Link href={profile} className="shrink-0 rounded-full">
           <Avatar url={post.author.avatarUrl} name={post.author.name} size={44} />
@@ -59,6 +60,7 @@ export function PostCard({ post, viewerId, index = 0 }: { post: Post; viewerId: 
           <Icon aria-hidden="true" className="size-3.5 text-signal-ink" />
           {t(kind.label)}
         </span>
+        {viewerId && post.author.id && post.author.id !== viewerId && <SafetyMenu memberId={post.author.id} name={post.author.name} postId={post.id} />}
       </header>
 
       {post.kind === "hiring" && post.hiring && (

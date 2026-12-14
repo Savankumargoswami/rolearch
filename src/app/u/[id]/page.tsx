@@ -29,10 +29,15 @@ async function Member({ params }: { params: Promise<{ id: string }> }) {
   if (me === id) redirect("/account");
   const account = await loadProfile(id);
   if (!account) notFound();
-  const [social, posts, open] = await Promise.all([loadSocial(supabase, id, me), listPosts(supabase, { authorId: id }, 20), messagingOn ? canMessage(supabase, id) : Promise.resolve(undefined)]);
+  const [social, posts, open, block] = await Promise.all([
+    loadSocial(supabase, id, me),
+    listPosts(supabase, { authorId: id }, 20),
+    messagingOn ? canMessage(supabase, id) : Promise.resolve(undefined),
+    supabase.from("blocks").select("blocked_id").eq("blocker_id", me).eq("blocked_id", id).maybeSingle(),
+  ]);
   return (
     <>
-      <ProfileView account={account} mode="public" social={social} posts={posts} viewerId={me} canMessage={open} />
+      <ProfileView account={account} mode="public" social={social} posts={posts} viewerId={me} canMessage={open} blocked={!!block.data} />
     </>
   );
 }

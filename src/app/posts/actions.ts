@@ -15,6 +15,28 @@ async function currentUser() {
 }
 
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Report someone else's post to the Rolearch team (db/068). */
+export async function reportPost(id: string): Promise<{ ok: boolean }> {
+  if (!UUID.test(id)) return { ok: false };
+  const { supabase, user } = await currentUser();
+  if (!user) return { ok: false };
+  const { error } = await supabase.rpc("report_post", { p_post: id, p_reason: "" });
+  if (error) console.error("[posts] report failed:", error.message);
+  return { ok: !error };
+}
+
+/** Report a member (their profile, name or photo) to the Rolearch team. */
+export async function reportMember(id: string): Promise<{ ok: boolean }> {
+  if (!UUID.test(id)) return { ok: false };
+  const { supabase, user } = await currentUser();
+  if (!user || user.id === id) return { ok: false };
+  const { error } = await supabase.rpc("report_member", { p_id: id, p_reason: "" });
+  if (error) console.error("[posts] member report failed:", error.message);
+  return { ok: !error };
+}
+
 export async function createPost(form: FormData): Promise<PostResult> {
   const { supabase, user } = await currentUser();
   if (!user) return { ok: false, message: t("profile.errSignedOut") };

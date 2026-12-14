@@ -1883,6 +1883,18 @@ const en = {
     viewResult: "View result",
     attemptLine: "Attempt {n} · {date}",
   },
+  safety: {
+    menu: "More options for {name}",
+    reportPost: "Report this post",
+    reportMember: "Report {name}",
+    reported: "Reported. Thanks, the Rolearch team will review it.",
+    block: "Block {name}",
+    blockConfirm: "Block {name}? You'll stop following each other, neither of you can message or follow the other, and you won't see their posts. You can unblock them in Settings and privacy.",
+    blocked: "{name} is blocked",
+    unblock: "Unblock {name}",
+    unblocked: "{name} is unblocked",
+    err: "That didn't work. Try again.",
+  },
   inbox: {
     title: "Messages",
     lead: "Conversations with people you follow, who follow you back.",

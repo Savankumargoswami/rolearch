@@ -7,6 +7,7 @@ import { FollowButton } from "@/components/follow-button";
 import { PostComposer } from "@/components/post-composer";
 import { PostList } from "@/components/post-card";
 import { ProfileBackdrop } from "@/components/profile-backdrop";
+import { SafetyMenu } from "@/components/safety-menu";
 import { Achievements, type Badge, Contact, Education, Experiences, Proficiency, Projects, SectionHead, SocialLinks, WhatIDo } from "@/components/portfolio";
 import { Reveal } from "@/components/reveal";
 import { t } from "@/i18n";
@@ -33,11 +34,13 @@ type Props = {
   canPost?: boolean;
   /** Someone else's profile with messaging on: true when you follow each other, false when not (yet). */
   canMessage?: boolean;
+  /** Someone else's profile: whether you have blocked them (the menu then offers Unblock). */
+  blocked?: boolean;
 };
 
 /** A member's profile as a portfolio: a greeting hero, what they do, proficiency and verified badges, experience,
  *  career, projects, certifications, education, posts and a contact band. */
-export async function ProfileView({ account, mode, social, posts, viewerId, canPost = false, canMessage }: Props) {
+export async function ProfileView({ account, mode, social, posts, viewerId, canPost = false, canMessage, blocked = false }: Props) {
   const own = mode === "own";
   const { profile: p } = account;
   const r = p.resume;
@@ -120,7 +123,7 @@ export async function ProfileView({ account, mode, social, posts, viewerId, canP
               <SocialLinks links={links} />
             </div>
           )}
-          <div className="rise mt-7 flex flex-wrap items-start gap-3" style={{ "--delay": "300ms" } as React.CSSProperties}>
+          <div className="rise relative z-10 mt-7 flex flex-wrap items-start gap-3" style={{ "--delay": "300ms" } as React.CSSProperties}>
             {own ? (
               <Link href="/account/profile" className="inline-flex min-h-12 items-center gap-2 rounded-full bg-ink px-6 font-medium text-paper transition-colors duration-200 hover:bg-ink-hover">
                 <Pencil aria-hidden="true" className="size-4" />
@@ -153,6 +156,7 @@ export async function ProfileView({ account, mode, social, posts, viewerId, canP
             <a href="#contact" className="inline-flex min-h-12 items-center gap-2 rounded-full border border-ink/25 px-6 font-medium transition-colors duration-200 hover:border-ink">
               {t("profile.contactNav")}
             </a>
+            {!own && <SafetyMenu memberId={account.id} name={p.full_name} blocked={blocked} light />}
           </div>
           {!own && canMessage === false && (
             <p className="rise mt-3 flex items-center gap-1.5 text-sm text-muted" style={{ "--delay": "320ms" } as React.CSSProperties}>

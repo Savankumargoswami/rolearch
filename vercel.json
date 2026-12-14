@@ -36,6 +36,11 @@
       "path": "/api/cron/role-listings",
       "requestMethod": "GET"
     },
+    "report-alerts": {
+      "schedule": "15,45 * * * *",
+      "path": "/api/cron/report-alerts",
+      "requestMethod": "GET"
+    },
     "message-digest": {
       "schedule": "*/30 * * * *",
       "path": "/api/cron/message-digest",
