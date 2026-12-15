@@ -112,13 +112,14 @@ function blocked(m: Membership, key: Metered, limit: number): Gate {
 }
 
 /** Counts one use of a monthly-limited feature if the member's plan allows it. Fails open if the database can't say. */
-export async function countPlanUse(userId: string, key: "ats" | "tailor" | "letter"): Promise<Gate> {
+export async function countPlanUse(userId: string, key: "ats" | "tailor" | "letter", client?: Db): Promise<Gate> {
   if (!limitsOn()) return { ok: true };
-  const m = await membership(userId);
+  const m = await membership(userId, client);
   const limit = limitOf(m.plan, key);
   if (limit === 0) return blocked(m, key, 0);
   try {
-    const db = await createClient();
+    // client: the member's own database client when the call comes from the phone app (no website cookies).
+    const db = client ?? (await createClient());
     const { data, error } = await db.rpc("use_plan", { p_kind: key, p_limit: Number.isFinite(limit) ? limit : null, p_since: monthStart(m).toISOString() });
     if (error) return { ok: true };
     return data === false ? blocked(m, key, limit) : { ok: true };

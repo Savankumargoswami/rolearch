@@ -61,6 +61,18 @@ async function listing(roleSlug: string, placeSlug: string): Promise<Found | nul
   }
 }
 
+/** The same listing and figures as the page, as data (the phone app's /api/app/content?kind=role). null if unknown. */
+export async function roleData(roleSlug: string, placeSlug = "") {
+  const r = findRole(roleSlug);
+  const p = placeSlug ? findPlace(placeSlug) : undefined;
+  if (!r || (placeSlug && !p)) return null;
+  const found = await listing(r.slug, p?.slug ?? "");
+  if (!found) return { heading: heading(r, p), role: r, place: p ?? null, total: 0, jobs: [] as JobLite[], stats: null, failed: true };
+  const paid = found.paid ?? (await cachedPaid(r.slug, p?.slug ?? "").catch(() => [] as JobLite[]));
+  const s = { ...stats(found.jobs), payInsight: stats(paid).payInsight ?? stats(found.jobs).payInsight };
+  return { heading: heading(r, p), role: r, place: p ?? null, total: found.total, jobs: found.jobs.slice(0, PER_PAGE), stats: s, failed: false };
+}
+
 const where = (p?: Place) => (!p ? "across the US" : p.kind === "metro" ? `in and around ${p.name}, ${p.state}` : p.kind === "remote" ? "you can do remotely" : "where the employer sponsors visas");
 
 const path = (r: Role, p?: Place) => `/roles/${r.slug}${p ? `/${p.slug}` : ""}`;

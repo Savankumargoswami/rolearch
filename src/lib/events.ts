@@ -14,11 +14,11 @@ export type ProductEvent =
 
 type Prop = string | number | boolean | null;
 
-export async function track(userId: string | null | undefined, event: ProductEvent, props: Record<string, Prop> = {}): Promise<void> {
+export async function track(userId: string | null | undefined, event: ProductEvent, props: Record<string, Prop> = {}, client?: Awaited<ReturnType<typeof createClient>>): Promise<void> {
   if (!userId) return;
   try {
     const clean = Object.fromEntries(Object.entries(props).slice(0, 12).map(([k, v]) => [k.slice(0, 40), typeof v === "string" ? v.slice(0, 60) : v]));
-    const db = await createClient();
+    const db = client ?? (await createClient());
     await db.from("product_events").insert({ user_id: userId, event, props: clean });
   } catch {}
 }

@@ -16,10 +16,10 @@ export const LIMITS = {
 export type LimitKind = keyof typeof LIMITS;
 
 /** True (and the use is counted) when the member is under the limit for this kind of action. */
-export async function allow(userId: string, kind: LimitKind): Promise<boolean> {
+export async function allow(userId: string, kind: LimitKind, client?: Awaited<ReturnType<typeof createClient>>): Promise<boolean> {
   const { max, minutes } = LIMITS[kind];
   try {
-    const db = await createClient();
+    const db = client ?? (await createClient());
     const since = new Date(Date.now() - minutes * 60_000).toISOString();
     const { count, error } = await db.from("ai_usage").select("at", { count: "exact", head: true }).eq("user_id", userId).eq("kind", kind).gte("at", since);
     if (error) return true;
