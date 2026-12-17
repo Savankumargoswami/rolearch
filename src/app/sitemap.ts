@@ -36,6 +36,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${base}/employers`, changeFrequency: "monthly", priority: 0.8 },
     { url: `${base}/signup`, changeFrequency: "monthly", priority: 0.8 },
     { url: `${base}/privacy`, changeFrequency: "yearly", priority: 0.2 },
+    { url: `${base}/delete-account`, changeFrequency: "yearly", priority: 0.1 },
     { url: `${base}/terms`, changeFrequency: "yearly", priority: 0.2 },
     ...TOPICS.map((t) => ({ url: `${base}/today/${t.key}`, changeFrequency: "hourly" as const, priority: 0.7 })),
     ...roles,
