@@ -3,7 +3,9 @@
 import { after } from "next/server";
 import { t } from "@/i18n";
 import { messagingOn, pushTo } from "@/lib/messaging";
+import { addComment, comments, deleteComment, reportComment, setLike, type CommentResult } from "@/lib/post-engagement";
 import { publishPost, tellAuthor, type PostResult } from "@/lib/post-publish";
+import type { Comment } from "@/lib/social";
 import { createClient } from "@/lib/supabase/server";
 
 async function currentUser() {
@@ -100,4 +102,33 @@ export async function setInterest(postId: string, interested: boolean): Promise<
   }
   if (!error) await tellAuthor(supabase, postId, user.id);
   return { ok: true };
+}
+
+/** Likes or unlikes a post; returns the new count. */
+export async function likePost(postId: string, like: boolean): Promise<{ ok: boolean; likes?: number }> {
+  const { supabase, user } = await currentUser();
+  if (!user) return { ok: false };
+  const likes = await setLike(supabase, user.id, postId, like);
+  return likes === null ? { ok: false } : { ok: true, likes };
+}
+
+export async function loadComments(postId: string): Promise<Comment[]> {
+  const { supabase, user } = await currentUser();
+  return user ? comments(supabase, postId) : [];
+}
+
+export async function postComment(postId: string, body: string): Promise<CommentResult> {
+  const { supabase, user } = await currentUser();
+  if (!user) return { ok: false, message: t("profile.errSignedOut") };
+  return addComment(supabase, user.id, postId, body);
+}
+
+export async function removeComment(commentId: string): Promise<{ ok: boolean }> {
+  const { supabase, user } = await currentUser();
+  return { ok: Boolean(user) && (await deleteComment(supabase, commentId)) };
+}
+
+export async function flagComment(commentId: string): Promise<{ ok: boolean }> {
+  const { supabase, user } = await currentUser();
+  return { ok: Boolean(user) && (await reportComment(supabase, commentId)) };
 }

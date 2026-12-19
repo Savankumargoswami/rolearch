@@ -9,7 +9,7 @@ import { supabaseUrl } from "@/lib/supabase/server";
 const SITE = "https://www.rolearch.com";
 type Row = {
   id: string;
-  kind: "post" | "member" | "message";
+  kind: "post" | "member" | "message" | "comment";
   created_at: string;
   reason: string;
   body_copy: string;
@@ -33,14 +33,15 @@ async function rpc<T>(name: string, body: object): Promise<T> {
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
-const WHAT = { post: "Post", member: "Member", message: "Message" } as const;
+const WHAT = { post: "Post", member: "Member", message: "Message", comment: "Comment" } as const;
 
 function item(r: Row) {
   const reported = r.reported_id ? `<a href="${SITE}/u/${r.reported_id}">${esc(r.reported_name || "member")}</a>` : "deleted account";
   const by = `<a href="${SITE}/u/${r.reporter_id}">${esc(r.reporter_name || "member")}</a>`;
   const text = r.body_copy ? `<blockquote style="margin:8px 0;padding:8px 12px;border-left:3px solid #e0a35b;background:#f4f5f1;white-space:pre-wrap">${esc(r.body_copy.slice(0, 600))}</blockquote>` : "";
   const reason = r.reason ? `<p style="margin:4px 0;color:#555">Reason: ${esc(r.reason)}</p>` : "";
-  return `<li style="margin:0 0 18px"><strong>${WHAT[r.kind]}</strong> by ${reported}, reported by ${by} · ${new Date(r.created_at).toUTCString()}${reason}${text}</li>`;
+  const where = r.post_id ? ` · <a href="${SITE}/posts/${r.post_id}">view post</a>` : "";
+  return `<li style="margin:0 0 18px"><strong>${WHAT[r.kind]}</strong> by ${reported}, reported by ${by} · ${new Date(r.created_at).toUTCString()}${where}${reason}${text}</li>`;
 }
 
 export async function GET(request: NextRequest) {

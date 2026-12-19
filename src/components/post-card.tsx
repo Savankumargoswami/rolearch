@@ -3,10 +3,11 @@ import { AvatarGroup } from "@/components/micro";
 import Image from "next/image";
 import Link from "next/link";
 import { t } from "@/i18n";
-import type { Post } from "@/lib/social";
+import type { Comment, Post } from "@/lib/social";
 import { Avatar } from "./avatar";
 import { DeletePostButton } from "./delete-post-button";
 import { InterestButton } from "./interest-button";
+import { PostActions } from "./post-actions";
 import { SafetyMenu } from "./safety-menu";
 
 const KIND = {
@@ -39,7 +40,7 @@ function withJobLinks(body: string) {
   });
 }
 
-export function PostCard({ post, viewerId, index = 0 }: { post: Post; viewerId: string; index?: number }) {
+export function PostCard({ post, viewerId, index = 0, comments }: { post: Post; viewerId: string; index?: number; comments?: Comment[] }) {
   const kind = KIND[post.kind];
   const Icon = kind.icon;
   const n = post.images.length;
@@ -150,6 +151,10 @@ export function PostCard({ post, viewerId, index = 0 }: { post: Post; viewerId: 
             </ul>
           )}
         </div>
+      )}
+
+      {viewerId && (
+        <PostActions postId={post.id} likes={post.likes} liked={post.liked} comments={post.comments} viewerId={viewerId} postAuthorId={post.author.id} initial={comments} />
       )}
 
       {post.author.id && post.author.id === viewerId && (

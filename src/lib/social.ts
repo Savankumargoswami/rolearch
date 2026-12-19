@@ -24,6 +24,10 @@ export type Post = {
   interest?: { mine: boolean; count: number; people: { id: string; name: string; headline: string; avatarUrl: string }[] };
   /** Hiring posts that match the viewer's profile (role and place). */
   matches?: boolean;
+  /** Likes and comments (db/074): counts everyone sees, and whether the viewer liked it. */
+  likes: number;
+  liked: boolean;
+  comments: number;
 };
 
 export const postImageUrl = (path: string) => `${supabaseUrl}/storage/v1/object/public/post-images/${path}`;
@@ -41,6 +45,14 @@ export async function loadSocial(supabase: Supabase, profileId: string, viewerId
 }
 
 const POST_COLUMNS = "id, kind, body, link, images, created_at, review, author:profiles!posts_author_id_fkey(id, full_name, headline, avatar_url)";
+const ENGAGED_COLUMNS = `${POST_COLUMNS}, like_count:post_likes(count), comment_count:post_comments(count)`;
+
+/** Posts with their like and comment counts. Until db/074 has run, the counts are left out (and read as 0) so the
+ * feed keeps working. */
+async function selectPosts(build: (columns: string) => PromiseLike<{ data: unknown; error: { code?: string; message: string } | null }>) {
+  const first = await build(ENGAGED_COLUMNS);
+  return first.error?.code === "PGRST200" ? build(POST_COLUMNS) : first;
+}
 
 type PostRow = {
   id: string;
@@ -51,6 +63,8 @@ type PostRow = {
   created_at: string;
   review: { hiring?: Hiring } | null;
   author: { id: string; full_name: string; headline: string; avatar_url: string } | null;
+  like_count?: { count: number }[] | null;
+  comment_count?: { count: number }[] | null;
 };
 
 const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto", style: "short" });
@@ -83,26 +97,78 @@ function toPost(r: PostRow, now: number): Post {
       ? { id: r.author.id, name: r.author.full_name || "Rolearch member", headline: r.author.headline ?? "", avatarUrl: r.author.avatar_url ?? "" }
       : { id: "", name: "Rolearch", headline: "Official", avatarUrl: "" },
     hiring: r.kind === "hiring" ? (r.review?.hiring ?? null) : null,
+    likes: r.like_count?.[0]?.count ?? 0,
+    liked: false,
+    comments: r.comment_count?.[0]?.count ?? 0,
   };
 }
 
 /** Newest posts: by one author, by the people someone follows (plus their own), or by everyone. */
 export async function listPosts(supabase: Supabase, filter: { authorId?: string; followedBy?: string; kind?: string }, limit = 30): Promise<Post[]> {
-  let query = supabase.from("posts").select(POST_COLUMNS).order("created_at", { ascending: false }).limit(limit);
-  if (filter.authorId) query = query.eq("author_id", filter.authorId);
-  if (filter.kind) query = query.eq("kind", filter.kind);
+  let followed: string[] | null = null;
   if (filter.followedBy) {
     const { data } = await supabase.from("follows").select("following_id").eq("follower_id", filter.followedBy).limit(1000);
-    // Official Rolearch posts (no author) show in everyone's Following tab too.
-    query = query.or(`author_id.in.(${[filter.followedBy, ...(data ?? []).map((f) => f.following_id as string)].join(",")}),author_id.is.null`);
+    followed = [filter.followedBy, ...(data ?? []).map((f) => f.following_id as string)];
   }
-  const { data, error } = await query;
+  const { data, error } = await selectPosts((columns) => {
+    let query = supabase.from("posts").select(columns).order("created_at", { ascending: false }).limit(limit);
+    if (filter.authorId) query = query.eq("author_id", filter.authorId);
+    if (filter.kind) query = query.eq("kind", filter.kind);
+    // Official Rolearch posts (no author) show in everyone's Following tab too.
+    if (followed) query = query.or(`author_id.in.(${followed.join(",")}),author_id.is.null`);
+    return query;
+  });
   if (error) {
     console.error("[posts] list failed:", error.message);
     return [];
   }
   const now = Date.now();
-  return withInterest(supabase, (data as unknown as PostRow[]).map((r) => toPost(r, now)));
+  return withLiked(supabase, await withInterest(supabase, (data as unknown as PostRow[]).map((r) => toPost(r, now))));
+}
+
+/** One post by id (the share page and the app's post screen), or null if it's gone or hidden from the viewer. */
+export async function getPost(supabase: Supabase, id: string): Promise<Post | null> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return null;
+  const { data, error } = await selectPosts((columns) => supabase.from("posts").select(columns).eq("id", id).maybeSingle());
+  if (error) console.error("[posts] get failed:", error.message);
+  if (!data) return null;
+  const [post] = await withLiked(supabase, await withInterest(supabase, [toPost(data as unknown as PostRow, Date.now())]));
+  return post;
+}
+
+/** Marks the posts the viewer liked. */
+async function withLiked(supabase: Supabase, posts: Post[]): Promise<Post[]> {
+  if (!posts.length) return posts;
+  const me = await viewerId(supabase);
+  if (!me) return posts;
+  const ids = posts.map((p) => p.id);
+  const { data } = await supabase.from("post_likes").select("post_id").eq("user_id", me).in("post_id", ids);
+  const liked = new Set((data ?? []).map((r) => r.post_id as string));
+  return posts.map((p) => (liked.has(p.id) ? { ...p, liked: true } : p));
+}
+
+export type Comment = { id: string; body: string; ago: string; author: { id: string; name: string; headline: string; avatarUrl: string } };
+
+/** A post's comments, oldest first (people the viewer blocked are left out by row-level security). */
+export async function listComments(supabase: Supabase, postId: string, limit = 200): Promise<Comment[]> {
+  const { data, error } = await supabase
+    .from("post_comments")
+    .select("id, body, created_at, author:profiles!post_comments_author_id_fkey(id, full_name, headline, avatar_url)")
+    .eq("post_id", postId)
+    .order("created_at", { ascending: true })
+    .limit(limit);
+  if (error) {
+    console.error("[posts] comments failed:", error.message);
+    return [];
+  }
+  const now = Date.now();
+  type Row = { id: string; body: string; created_at: string; author: { id: string; full_name: string; headline: string; avatar_url: string | null } | null };
+  return (data as unknown as Row[]).map((r) => ({
+    id: r.id,
+    body: r.body,
+    ago: ago(r.created_at, now),
+    author: { id: r.author?.id ?? "", name: r.author?.full_name || "Rolearch member", headline: r.author?.headline ?? "", avatarUrl: r.author?.avatar_url ?? "" },
+  }));
 }
 
 /** Adds who's interested to hiring posts. Row-level security returns the viewer's own interest, plus everyone's on
