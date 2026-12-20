@@ -1,0 +1,4 @@
+# Rolearch job refresh: every 8 hours (00:15, 08:15, 16:15 UTC). Logs in /opt/worker/logs, kept 14 days.
+# The server runs on UTC.
+15 0,8,16 * * * root /opt/worker/run-refresh.sh
+30 3 * * * root find /opt/worker/logs -name 'refresh-*.log' -mtime +14 -delete
