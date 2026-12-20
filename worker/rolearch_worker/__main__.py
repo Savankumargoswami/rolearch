@@ -71,6 +71,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--start-minutes", type=float, help="start no board after this many minutes (the rest go first next run)")
     r.add_argument("--stop-minutes", type=float, help="wrap up boards still being read after this many minutes")
     r.add_argument("--workday-boards", type=int, help="most Workday boards read at once (default: no separate limit)")
+    r.add_argument("--ats", help='only these job systems, comma-separated (e.g. "workday")')
+    r.add_argument("--skip-ats", help='every job system except these, comma-separated (e.g. "workday")')
 
     f = sub.add_parser("finalize", help="after sharded runs: close jobs of companies no longer listed, refresh site totals")
     f.add_argument("--companies", type=Path, default=DEFAULTS["companies"])
@@ -172,6 +174,17 @@ def main(argv: list[str] | None = None) -> int:
             i, n = (int(x) for x in args.shard.split("/"))
             feeds = [c for c in feeds if int(hashlib.sha1(c.key.encode()).hexdigest(), 16) % n == i]
         companies = companies + feeds
+    # Split by job system (Dec 2026): Workday throttles cloud servers by address, so its boards are read from
+    # GitHub's spread-out runners (--ats workday) and everything else from the DigitalOcean server (--skip-ats workday).
+    if args.ats:
+        keep = {a.strip().lower() for a in args.ats.split(",")}
+        companies = [c for c in companies if c.ats.lower() in keep]
+    if args.skip_ats:
+        drop = {a.strip().lower() for a in args.skip_ats.split(",")}
+        companies = [c for c in companies if c.ats.lower() not in drop]
+    if not companies:
+        print("No companies to run.", file=sys.stderr)
+        return 1
     # Oldest read first: when a shard runs out of time, the boards it didn't reach lead the next run, so no board
     # goes unread for days (from 30 Nov 2026, shards cut off by the time limit left 3,000+ boards unread for a week).
     if hasattr(store, "last_run_times"):
@@ -191,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
                 if r.company.ats == "feed" and not left_over(r):
                     store.record_feed(r.company, r.total, r.error)
         # Only the full, default list is authoritative; a subset run must not close other companies' jobs.
-        full_run = not args.only and not getattr(args, "shard", None) and args.companies == DEFAULTS["companies"]
+        full_run = not args.only and not args.ats and not args.skip_ats and not getattr(args, "shard", None) and args.companies == DEFAULTS["companies"]
         # Companies whose jobs another run stored after this one began (e.g. a list updated mid-run) stay open.
         retired = store.retire_companies({c.key for c in companies}, run_start) if full_run else 0
         # A shard leaves the site totals to the finalize job: 24 shards each recomputing totals, sitemap pages and the
