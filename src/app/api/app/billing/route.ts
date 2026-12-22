@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { appAuth, json, preflight, unauthorized } from "@/lib/app-api";
-import { membership, nextReset, paymentsOpen, usage } from "@/lib/billing";
+import { membership, nextReset, usage } from "@/lib/billing";
 import { limitOf, PLANS, usd, type Metered } from "@/lib/plans";
 
 export const OPTIONS = preflight;
@@ -11,6 +11,7 @@ const ROWS: { key: Exclude<Metered, "prep">; label: string }[] = [
   { key: "tailor", label: "Tailored resumes" },
   { key: "letter", label: "Cover letters" },
   { key: "badge", label: "Skill badge tests" },
+  { key: "agent", label: "Applications Auto Apply prepared" },
 ];
 
 const day = (iso: string | Date) => new Date(iso).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
@@ -30,7 +31,7 @@ export async function GET(request: NextRequest) {
   else if (m.cancelAt) status = `Cancelled. Your plan stays on until ${day(m.cancelAt)}, then your account moves to Free.`;
   else if (m.periodEnd) status = `Renews on ${day(m.periodEnd)} for ${usd(plan.price)}.`;
 
-  const rows = ROWS.map((r) => {
+  const rows = ROWS.filter((r) => r.key !== "agent" || m.plan === "agent").map((r) => {
     const limit = limitOf(m.plan, r.key);
     const value = limit === 0 ? "Not included" : Number.isFinite(limit) ? `${Math.min(used[r.key], limit)} of ${limit}` : `${used[r.key]} used · no limit`;
     return { label: r.label, value };
@@ -44,7 +45,7 @@ export async function GET(request: NextRequest) {
     resets: `Resets on ${day(nextReset(m))}.`,
     rows,
     // Where the button goes: Free members see the plans; paid members manage theirs.
-    manage: m.plan === "free" ? { path: "/pricing", label: paymentsOpen ? "See Pro and Premium on rolearch.com" : "See the plans on rolearch.com" } : { path: "/account/billing", label: "Manage on rolearch.com" },
+    manage: m.plan === "free" ? { path: "/pricing", label: "See the plans on rolearch.com" } : { path: "/account/billing", label: "Manage on rolearch.com" },
     note: "Plans are bought and managed on rolearch.com. Payments are handled by Stripe, our payment partner. Questions about a charge? Email admin@rolearch.com.",
   });
 }

@@ -22,6 +22,26 @@ const numbers = (s: string) => s.match(/\d[\d,.]*/g)?.map((n) => n.replace(/[,.]
 export async function writeCoverLetter(input: { resume: AtsDoc; job: { title: string; company: string; description: string } }): Promise<{ paragraphs: string[] } | { error: "unavailable" | "failed" }> {
   if (!process.env.ANTHROPIC_API_KEY) return { error: "unavailable" };
   const { resume, job } = input;
+  // Numbers in the role's title or the company's name ("Analyst 1", "3M") are naming the job, not claims about the person.
+  const known = new Set([...numbers(JSON.stringify(resume)), ...numbers(`${job.title} ${job.company}`)]);
+  let avoid: string[] = [];
+  // A letter that uses a number the resume doesn't have (often one copied from the posting) gets one more try with
+  // those numbers named as off limits.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const r = await draft(resume, job, avoid);
+    if ("error" in r) return r;
+    const bad = [...new Set(r.paragraphs.flatMap((p) => numbers(p).filter((n) => !known.has(n))))];
+    if (bad.length) {
+      console.error("[ats] cover letter used numbers not on the resume:", bad.join(", "));
+      avoid = [...new Set([...avoid, ...bad])];
+      continue;
+    }
+    return checkCredentials(resume, r.paragraphs);
+  }
+  return { error: "failed" };
+}
+
+async function draft(resume: AtsDoc, job: { title: string; company: string; description: string }, avoid: string[]): Promise<{ paragraphs: string[] } | { error: "unavailable" | "failed" }> {
   try {
     const response = await new Anthropic().messages.parse({
       model: MODEL,
@@ -34,29 +54,33 @@ export async function writeCoverLetter(input: { resume: AtsDoc; job: { title: st
           content: [
             `<job title="${job.title.replace(/"/g, "'")}" company="${job.company.replace(/"/g, "'")}">\n${job.description.slice(0, 50000)}\n</job>`,
             `<resume>\n${JSON.stringify({ name: resume.full_name, headline: resume.headline, summary: resume.summary, experience: resume.resume.experience, projects: resume.resume.projects, education: resume.resume.education, certifications: resume.resume.certifications, skills: resume.skill_groups.length ? resume.skill_groups : resume.resume.skills })}\n</resume>`,
+            avoid.length ? `Don't use these numbers, which aren't on the resume: ${avoid.join(", ")}. Say it without them.` : "",
             "Write the cover letter, one paragraph per item.",
-          ].join("\n\n"),
+          ]
+            .filter(Boolean)
+            .join("\n\n"),
         },
       ],
     });
     const out = response.parsed_output;
     if (!out || response.stop_reason !== "end_turn") return { error: "failed" };
     const paragraphs = out.paragraphs.map((p) => p.trim()).filter(Boolean).slice(0, 8);
-    // Same rule as tailoring: a number that isn't on the resume means something was made up.
-    const known = new Set(numbers(JSON.stringify(resume)));
-    if (!paragraphs.length || paragraphs.some((p) => numbers(p).some((n) => !known.has(n)))) return { error: "failed" };
-    // An unfinished credential must never read as held.
-    const unfinished = [...resume.resume.certifications.map((c) => c.name), ...resume.resume.education.map((e) => `${e.degree} ${e.field}`)]
-      .filter((n) => /in progress|pending|expected|planned|target/i.test(n))
-      .map((n) => n.replace(/\(.*$/, "").trim().toLowerCase())
-      .filter((n) => n.length > 3);
-    const text = paragraphs.join(" ").toLowerCase();
-    if (unfinished.some((n) => text.includes(n) && new RegExp(`(hold|earned|certified as|have the)[^.]{0,80}${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(text))) {
-      return { error: "failed" };
-    }
-    return { paragraphs };
+    return paragraphs.length ? { paragraphs } : { error: "failed" };
   } catch (e) {
     console.error("[ats] cover letter failed:", e instanceof Error ? e.message : e);
     return { error: "failed" };
   }
+}
+
+/** An unfinished credential must never read as held. */
+function checkCredentials(resume: AtsDoc, paragraphs: string[]): { paragraphs: string[] } | { error: "failed" } {
+  const unfinished = [...resume.resume.certifications.map((c) => c.name), ...resume.resume.education.map((e) => `${e.degree} ${e.field}`)]
+    .filter((n) => /in progress|pending|expected|planned|target/i.test(n))
+    .map((n) => n.replace(/\(.*$/, "").trim().toLowerCase())
+    .filter((n) => n.length > 3);
+  const text = paragraphs.join(" ").toLowerCase();
+  if (unfinished.some((n) => text.includes(n) && new RegExp(`(hold|earned|certified as|have the)[^.]{0,80}${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(text))) {
+    return { error: "failed" };
+  }
+  return { paragraphs };
 }

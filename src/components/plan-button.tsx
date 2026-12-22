@@ -3,9 +3,10 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { startCheckout } from "@/app/account/billing/actions";
+import type { PaidPlan } from "@/lib/billing";
 
-/** "Choose Pro" / "Choose Premium": sends a signed-in member to Stripe Checkout, or sends visitors to sign up first. */
-export function PlanButton({ plan, featured, label }: { plan: "pro" | "premium"; featured?: boolean; label: string }) {
+/** "Choose Pro" / "Choose Premium" / "Choose Auto Apply": sends a signed-in member to Stripe Checkout, or sends visitors to sign up first. */
+export function PlanButton({ plan, featured, label }: { plan: PaidPlan; featured?: boolean; label: string }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");

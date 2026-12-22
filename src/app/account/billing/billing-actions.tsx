@@ -2,13 +2,16 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import type { PaidPlan } from "@/lib/billing";
 import { changePlan, openPortal } from "./actions";
 
-/** Manage billing (Stripe's customer portal) and move between Pro and Premium. */
-export function BillingActions({ plan, cancelled }: { plan: "pro" | "premium"; cancelled: boolean }) {
-  const [busy, setBusy] = useState<"" | "portal" | "change">("");
+const LABEL: Record<PaidPlan, string> = { pro: "Pro", premium: "Premium", agent: "Auto Apply" };
+
+/** Manage billing (Stripe's customer portal) and move to another paid plan (the ones that can be bought now). */
+export function BillingActions({ plan, cancelled, open }: { plan: PaidPlan; cancelled: boolean; open: PaidPlan[] }) {
+  const [busy, setBusy] = useState<"" | "portal" | PaidPlan>("");
   const [note, setNote] = useState("");
-  const other = plan === "pro" ? "premium" : "pro";
+  const others = open.filter((p) => p !== plan);
 
   async function portal() {
     setBusy("portal");
@@ -21,11 +24,11 @@ export function BillingActions({ plan, cancelled }: { plan: "pro" | "premium"; c
     }
   }
 
-  async function change() {
-    setBusy("change");
+  async function change(other: PaidPlan) {
+    setBusy(other);
     setNote("");
     const r = await changePlan(other);
-    if (r.ok) window.location.href = r.url; // Stripe's page shows the price difference and confirms the change
+    if (r.ok) window.location.assign(r.url); // Stripe's page shows the price difference and confirms the change
     else {
       setNote(r.message);
       setBusy("");
@@ -43,16 +46,18 @@ export function BillingActions({ plan, cancelled }: { plan: "pro" | "premium"; c
         >
           {busy === "portal" ? "Opening…" : "Manage billing"}
         </button>
-        {!cancelled && (
-          <button
-            type="button"
-            onClick={change}
-            disabled={busy !== ""}
-            className="inline-flex min-h-12 items-center rounded-full border border-ink/25 px-6 font-medium transition-transform duration-150 hover:border-ink active:scale-[0.96] disabled:opacity-70"
-          >
-            {busy === "change" ? "Opening…" : other === "premium" ? "Move to Premium" : "Move to Pro"}
-          </button>
-        )}
+        {!cancelled &&
+          others.map((other) => (
+            <button
+              key={other}
+              type="button"
+              onClick={() => change(other)}
+              disabled={busy !== ""}
+              className="inline-flex min-h-12 items-center rounded-full border border-ink/25 px-6 font-medium transition-transform duration-150 hover:border-ink active:scale-[0.96] disabled:opacity-70"
+            >
+              {busy === other ? "Opening…" : `Move to ${LABEL[other]}`}
+            </button>
+          ))}
       </div>
       <p className="mt-2 text-sm text-muted">
         {cancelled ? "Changed your mind? Manage billing lets you keep your plan before it ends." : "Manage billing: payment method, invoices and cancelling."}

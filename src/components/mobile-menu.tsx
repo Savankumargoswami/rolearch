@@ -1,11 +1,11 @@
 "use client";
 
-import { Bell, Inbox, BadgeCheck, BookOpenText, Compass, CreditCard, LayoutGrid, Newspaper, FileStack, LayoutDashboard, Route, ShieldCheck, UserSearch, Building2, Tag, ChartNoAxesColumn, FileSearch, Map, Menu, MessageSquare, MessagesSquare, UserPlus, X } from "lucide-react";
+import { Bell, Bot, Inbox, BadgeCheck, BookOpenText, Compass, CreditCard, LayoutGrid, Newspaper, FileStack, LayoutDashboard, Route, ShieldCheck, UserSearch, Building2, Tag, ChartNoAxesColumn, FileSearch, Map, Menu, MessageSquare, MessagesSquare, UserPlus, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef } from "react";
 import { t } from "@/i18n";
 
-const ICONS = { messages: Inbox, notifications: Bell, talent: UserSearch, dashboard: LayoutDashboard, privacy: ShieldCheck, gaps: Route, versions: FileStack, discover: Compass, interview: MessagesSquare, skills: BadgeCheck, ats: FileSearch, roadmaps: Map, companies: Building2, posts: MessageSquare, tracker: ChartNoAxesColumn, hiring: Building2, join: UserPlus, features: LayoutGrid, pricing: Tag, billing: CreditCard, blog: Newspaper, guides: BookOpenText };
+const ICONS = { messages: Inbox, notifications: Bell, talent: UserSearch, dashboard: LayoutDashboard, privacy: ShieldCheck, gaps: Route, versions: FileStack, discover: Compass, agent: Bot, interview: MessagesSquare, skills: BadgeCheck, ats: FileSearch, roadmaps: Map, companies: Building2, posts: MessageSquare, tracker: ChartNoAxesColumn, hiring: Building2, join: UserPlus, features: LayoutGrid, pricing: Tag, billing: CreditCard, blog: Newspaper, guides: BookOpenText };
 export type MenuItem = { href: string; label: string; icon: keyof typeof ICONS; primary?: boolean; count?: number };
 
 /** The header's menu, on every screen size: everything that isn't search, Jobs or Profile. Closes on a link, a tap outside, or Escape. */

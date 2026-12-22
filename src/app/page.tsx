@@ -36,6 +36,14 @@ const pageTransition = {
   exit: { "nav-forward": "nav-forward", "nav-back": "nav-back", default: "none" },
 } as const;
 
+const AGENT_STEPS = [
+  { title: "Tell it what you want", body: "Roles, places, remote or not, and your minimum pay. It reads your resume for the rest." },
+  { title: "Every day, new jobs in three groups", body: "Strong match, 50-50 and long shot, with the reason for each, judged from your real experience." },
+  { title: "Approve the ones you want", body: "For each, it tailors your resume and writes a cover letter, never inventing skills." },
+  { title: "It applies, or fills the form", body: "Jobs posted on Rolearch are sent for you. On other sites, the extension fills the whole form and you press Submit." },
+  { title: "It reminds you to follow up", body: "No reply after a week? You get a nudge with a short note written for you." },
+];
+
 export default async function Home() {
   const [feed, pins] = await Promise.all([getJobFeed(), jobMap()]);
   const top = filterJobs(feed.jobs, emptyFilters).slice(0, 5);
@@ -265,6 +273,44 @@ export default async function Home() {
               </div>
             ))}
           </dl>
+        </section>
+
+        {/* Auto Apply (step 1-5): what it does, in the order it does it */}
+        <section aria-labelledby="agent-h" className="mx-auto mt-24 grid max-w-6xl gap-10 px-4 sm:px-6 lg:grid-cols-[1fr_1.2fr] lg:items-center">
+          <div>
+            <p className="text-xs font-semibold tracking-[0.14em] text-signal-ink uppercase">New: Auto Apply</p>
+            <h2 id="agent-h" className="mt-2 max-w-[14ch] font-display text-3xl font-semibold leading-[1.05] tracking-[-0.025em] text-balance sm:text-5xl">
+              Fewer, better applications, done for you
+            </h2>
+            <p className="mt-4 max-w-[48ch] text-lg text-muted text-pretty">
+              Auto Apply reads every new job against your real experience, prepares each application you approve and fills the forms. You stay the one who
+              says yes and presses Submit.
+            </p>
+            <div className="mt-6 flex flex-wrap items-center gap-3">
+              <Link
+                href="/agent"
+                className="inline-flex min-h-12 items-center rounded-full bg-ink px-6 font-medium text-paper transition-colors duration-200 hover:bg-ink-hover"
+              >
+                Set up Auto Apply
+              </Link>
+              <Link href="/pricing" className="inline-flex min-h-12 items-center px-2 font-medium underline decoration-line underline-offset-4 hover:decoration-ink">
+                See the Auto Apply plan
+              </Link>
+            </div>
+          </div>
+          <ol className="divide-y divide-line rounded-3xl border border-line bg-surface px-5 sm:px-7">
+            {AGENT_STEPS.map((x, i) => (
+              <li key={x.title} className="flex gap-4 py-4">
+                <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-full bg-signal/25 font-display font-semibold tabular-nums">
+                  {i + 1}
+                </span>
+                <div>
+                  <p className="font-semibold">{x.title}</p>
+                  <p className="mt-0.5 text-muted text-pretty">{x.body}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
         </section>
 
         {/* Job tracker: members get it in the header; visitors learn about it here */}

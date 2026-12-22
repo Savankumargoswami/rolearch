@@ -1,0 +1,13 @@
+# Cloud apply worker for the DigitalOcean server (see worker/deploy/README.md): fills employer application forms in a
+# real browser and sends only the ones members approve. One long-running container.
+FROM python:3.13-slim
+ENV PYTHONIOENCODING=utf-8 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+WORKDIR /app
+COPY requirements.txt requirements-cloud.txt ./
+RUN pip install -r requirements-cloud.txt && python -m playwright install --with-deps chromium && rm -rf /var/lib/apt/lists/*
+COPY . .
+# extension/fill.js (the same form filler the browser extension uses) arrives next to the worker code via deploy.sh.
+RUN test -f fill.js && cp fill.js rolearch_worker/fill.js
+RUN useradd -m cloud && chown -R cloud /app
+USER cloud
+CMD ["python", "-m", "rolearch_worker.cloud_apply"]

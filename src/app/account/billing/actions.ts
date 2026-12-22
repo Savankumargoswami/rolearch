@@ -1,7 +1,7 @@
 "use server";
 
 import { headers } from "next/headers";
-import { managedPayments, membership, paymentsOpen, priceIds } from "@/lib/billing";
+import { managedPayments, membership, PAID_PLANS, planOpen, priceIds, type PaidPlan } from "@/lib/billing";
 import { loadViewer } from "@/lib/profile";
 import { stripe } from "@/lib/stripe";
 
@@ -17,9 +17,9 @@ async function origin(): Promise<string> {
 }
 
 /** Opens a Stripe Checkout page for a plan and returns its address. Members already on a paid plan change it instead. */
-export async function startCheckout(plan: "pro" | "premium"): Promise<CheckoutStart> {
-  if (!paymentsOpen) return { ok: false, reason: "closed", message: "Paid plans open in the coming weeks." };
-  if (plan !== "pro" && plan !== "premium") return { ok: false, reason: "error", message: "Choose Pro or Premium." };
+export async function startCheckout(plan: PaidPlan): Promise<CheckoutStart> {
+  if (!PAID_PLANS.includes(plan)) return { ok: false, reason: "error", message: "Choose a plan." };
+  if (!planOpen(plan)) return { ok: false, reason: "closed", message: "This plan opens soon." };
   const viewer = await loadViewer();
   if (!viewer) return { ok: false, reason: "signin", message: "Create a free account first, then choose your plan." };
   if (viewer.accountType === "company") return { ok: false, reason: "company", message: "Plans are for job seekers' accounts. Company accounts post jobs for free." };
@@ -61,16 +61,16 @@ export async function openPortal(): Promise<{ ok: true; url: string } | { ok: fa
 }
 
 /**
- * Moves a paid plan between Pro and Premium on Stripe's own confirmation page (the customer portal), which shows the
+ * Moves a paid plan to another (Pro, Premium, Agent) on Stripe's own confirmation page (the customer portal), which shows the
  * prorated amount and takes the payment. (Changing it straight through the API leaves the change pending under Managed
  * Payments, because the difference has to be paid through Link first.)
  */
-export async function changePlan(plan: "pro" | "premium"): Promise<{ ok: true; url: string } | { ok: false; message: string }> {
+export async function changePlan(plan: PaidPlan): Promise<{ ok: true; url: string } | { ok: false; message: string }> {
   const viewer = await loadViewer();
-  if (!viewer || !paymentsOpen || (plan !== "pro" && plan !== "premium")) return { ok: false, message: "Please sign in again." };
+  if (!viewer || !PAID_PLANS.includes(plan) || !planOpen(plan)) return { ok: false, message: "Please sign in again." };
   const m = await membership(viewer.id);
   if (!m.subscriptionId || !m.customerId || m.plan === "free") return { ok: false, message: "There's no paid plan to change." };
-  if (m.plan === plan) return { ok: false, message: `You're already on ${plan === "pro" ? "Pro" : "Premium"}.` };
+  if (m.plan === plan) return { ok: false, message: "You're already on that plan." };
   const failed = { ok: false as const, message: "Your plan couldn't be changed just now. Please try again in a minute." };
   const sub = await stripe<{ items?: { data?: { id: string }[] } }>(`/subscriptions/${encodeURIComponent(m.subscriptionId)}`);
   const itemId = sub?.items?.data?.[0]?.id;

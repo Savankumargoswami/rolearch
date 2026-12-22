@@ -5,6 +5,7 @@ import "server-only";
 import { t } from "@/i18n";
 import { AtsDocSchema, fit } from "@/lib/ats-doc";
 import { isCategory } from "@/lib/categories";
+import { service } from "@/lib/extension-fill";
 import { UUID } from "@/lib/messaging";
 import { cleanPreferences, type Preferences } from "@/lib/preferences";
 import type { AccountProfile } from "@/lib/profile";
@@ -55,6 +56,13 @@ export async function deleteAccountAs(db: Db, viewer: Viewer, confirmEmail: stri
     const { data } = await db.storage.from(bucket).list(viewer.id, { limit: 1000 });
     const paths = (data ?? []).map((f) => `${viewer.id}/${f.name}`);
     if (paths.length) await db.storage.from(bucket).remove(paths);
+  }
+  // Pictures of forms Rolearch filled for them (cloud apply, db/075): a private bucket only the server can reach.
+  const svc = service();
+  if (svc) {
+    const { data: rows } = await svc.from("cloud_applies").select("shots").eq("user_id", viewer.id);
+    const shots = ((rows ?? []) as { shots: string[] | null }[]).flatMap((r) => r.shots ?? []);
+    if (shots.length) await svc.storage.from("cloud-apply").remove(shots);
   }
   const { error } = await db.rpc("delete_my_account");
   if (error) return { ok: false, message: error.code === "PGRST202" ? t("tracker.errNotReady") : t("privacy.errDelete") };

@@ -58,7 +58,7 @@ const sections: LegalSection[] = [
           "Uploaded resumes, tailored resumes, cover letters and job analyses.",
           "Your posts, follows, messages and notifications.",
           "Your job tracker, saved jobs, skill test results and badges.",
-          "Job agent settings, saved answers and drafts, and phone alert settings.",
+          "Auto Apply settings, saved answers and drafts, and phone alert settings.",
           "Applications you sent to jobs posted on Rolearch.",
         ]}
       />

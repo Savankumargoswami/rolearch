@@ -1,14 +1,15 @@
-import { ArrowRight, Check, Minus } from "lucide-react";
+import { ArrowRight, Bot, Check, Minus } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { breadcrumbs, JsonLd } from "@/components/json-ld";
 import { PlanButton } from "@/components/plan-button";
-import { paymentsOpen } from "@/lib/billing";
+import { planOpen, type PaidPlan } from "@/lib/billing";
 import { FEATURE_ROWS, PLANS, usd, type Allowance, type Plan } from "@/lib/plans";
 
 export const metadata: Metadata = {
   title: "Pricing",
-  description: "Rolearch is free to search jobs and check your fit. Pro ($19.99 a month) and Premium ($29.99 a month) add unlimited ATS checks, tailored resumes, cover letters and interview preparation.",
+  description:
+    "Rolearch is free to search jobs and check your fit. Pro ($19.99 a month) and Premium ($29.99 a month) add unlimited ATS checks, tailored resumes, cover letters and interview preparation. Auto Apply ($49.99 a month) finds jobs, prepares your applications and fills the forms.",
   alternates: { canonical: "/pricing" },
 };
 
@@ -16,6 +17,10 @@ const FAQ = [
   {
     q: "Is Rolearch free?",
     a: "Yes. Job search, job pages, job alerts, career roadmaps, the application tracker and the Chrome extension are free, with 5 ATS checks and job-fit reports and 1 tailored resume a month. Pro and Premium add more of the AI features.",
+  },
+  {
+    q: "What does the Auto Apply plan do?",
+    a: "Everything in Premium, plus Auto Apply. Each day it ranks new jobs against your real experience as strong match, 50-50 or long shot. For each one you approve it tailors your resume and writes a cover letter (up to 150 a month), sends it for you if the job is posted on Rolearch, and on other sites the browser extension fills the whole form while you press Submit. A week later it reminds you to follow up, with a note written for you.",
   },
   {
     q: "Can I cancel anytime?",
@@ -61,16 +66,17 @@ export default function PricingPage() {
       </h1>
       <p className="mt-3 max-w-[62ch] text-lg text-muted text-pretty">
         Searching every job stays free, with fit checks and a tailored resume each month to try. Pro and Premium add more of the AI tools for each
-        application: tailored resumes, cover letters and interview preparation.
+        application: tailored resumes, cover letters and interview preparation. Auto Apply does the applying work for you.
       </p>
 
       <ul className="mt-10 grid gap-5 lg:grid-cols-3">
-        {PLANS.map((p) => (
+        {PLANS.filter((p) => p.id !== "agent").map((p) => (
           <li key={p.id}>
             <PlanCard plan={p} />
           </li>
         ))}
       </ul>
+      <AgentCard plan={PLANS.find((p) => p.id === "agent")!} />
       <p className="mt-4 text-sm text-muted">
         Prices in US dollars, billed monthly. Sales tax or VAT may be added at checkout. Cancel anytime. Unlimited is for one person&rsquo;s own job
         search, under our{" "}
@@ -89,14 +95,14 @@ export default function PricingPage() {
         </h2>
         <p className="mt-1 text-muted">Limits are per month and reset on the day your month starts.</p>
         <div className="mt-6 overflow-x-auto rounded-3xl border border-line bg-surface">
-          <table className="w-full min-w-[36rem] border-collapse text-left">
+          <table className="w-full min-w-[44rem] border-collapse text-left">
             <thead>
               <tr className="border-b border-line">
                 <th scope="col" className="p-4 font-semibold sm:px-6">
                   <span className="sr-only">Feature</span>
                 </th>
                 {PLANS.map((p) => (
-                  <th key={p.id} scope="col" className="w-[18%] p-4 text-center font-display text-lg font-semibold">
+                  <th key={p.id} scope="col" className="w-[15%] p-4 text-center font-display text-lg font-semibold">
                     {p.name}
                     <span className="block font-sans text-sm font-normal text-muted tabular-nums">{p.price ? `${usd(p.price)}/mo` : "Free"}</span>
                   </th>
@@ -113,6 +119,7 @@ export default function PricingPage() {
                   <Cell v={r.free} />
                   <Cell v={r.pro} />
                   <Cell v={r.premium} />
+                  <Cell v={r.agent} />
                 </tr>
               ))}
             </tbody>
@@ -179,9 +186,9 @@ function PlanCard({ plan }: { plan: Plan }) {
           >
             Start free
           </Link>
-        ) : paymentsOpen ? (
+        ) : planOpen(plan.id as PaidPlan) ? (
           <>
-            <PlanButton plan={plan.id === "premium" ? "premium" : "pro"} featured={featured} label={`Choose ${plan.name}`} />
+            <PlanButton plan={plan.id as PaidPlan} featured={featured} label={`Choose ${plan.name}`} />
             <p className={`mt-2 text-center text-sm ${featured ? "text-[#dfe5ec]" : "text-muted"}`}>Cancel anytime. Secure checkout by Stripe.</p>
           </>
         ) : (
@@ -197,6 +204,57 @@ function PlanCard({ plan }: { plan: Plan }) {
         )}
       </div>
     </article>
+  );
+}
+
+/** The Auto Apply plan, under the other three: the Auto Apply is a different kind of help, so it gets its own row. */
+function AgentCard({ plan }: { plan: Plan }) {
+  return (
+    <section aria-labelledby="agent-plan-h" className="mt-5 grid gap-6 rounded-3xl border-2 border-signal bg-surface p-6 sm:p-7 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:gap-10">
+      <div className="flex flex-col">
+        <p className="inline-flex items-center gap-2 text-xs font-semibold tracking-[0.14em] text-signal-ink uppercase">
+          <Bot aria-hidden="true" className="size-4" />
+          New
+        </p>
+        <h2 id="agent-plan-h" className="mt-1 font-display text-2xl font-semibold">
+          {plan.name}
+        </h2>
+        <p className="mt-1 text-muted text-pretty">{plan.blurb}</p>
+        <p className="mt-5 flex items-baseline gap-1">
+          <span className="font-display text-5xl font-semibold tracking-[-0.03em] tabular-nums">{usd(plan.price)}</span>
+          <span className="text-muted">/month</span>
+        </p>
+        <div className="mt-auto pt-6">
+          {planOpen("agent") ? (
+            <>
+              <PlanButton plan="agent" label="Choose Auto Apply" />
+              <p className="mt-2 text-center text-sm text-muted">Cancel anytime. Secure checkout by Stripe.</p>
+            </>
+          ) : (
+            <>
+              <span aria-disabled="true" className="flex min-h-12 cursor-default items-center justify-center rounded-full bg-ink-soft px-6 font-medium text-ink">
+                Available soon
+              </span>
+              <p className="mt-2 text-center text-sm text-muted">Opens in the coming weeks.</p>
+            </>
+          )}
+        </div>
+      </div>
+      <ul className="grid content-start gap-x-6 gap-y-2.5 sm:grid-cols-2">
+        {plan.highlights.map((h) => (
+          <li key={h} className="flex gap-2.5">
+            <Check aria-hidden="true" className="mt-1 size-4 shrink-0 text-signal-ink" />
+            <span>{h}</span>
+          </li>
+        ))}
+        <li className="text-sm text-muted sm:col-span-2">
+          You approve every job, and on other sites nothing is sent until you click Approve &amp; submit. It never invents experience.{" "}
+          <Link href="/agent" className="font-medium text-ink underline underline-offset-4">
+            How Auto Apply works
+          </Link>
+        </li>
+      </ul>
+    </section>
   );
 }
 

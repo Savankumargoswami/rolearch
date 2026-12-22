@@ -128,6 +128,28 @@ const sections: LegalSection[] = [
           You&rsquo;re responsible for what you submit to employers. Only claim skills and experience you really have; suggestions never replace your own
           judgement.
         </p>
+        <p>
+          <strong>Auto Apply and browser extension.</strong> If you turn on &ldquo;Send applications to jobs posted on Rolearch for me&rdquo;, you authorise Rolearch to send applications in your
+          name, with your profile, the answers you gave Auto Apply and the cover letter it writes, to jobs posted on Rolearch that you approve, and you confirm those
+          answers are accurate. On other sites, the extension fills the form in your browser and may press Next if you turned that on, but you review it and
+          submit it yourself, either with the employer&rsquo;s button or by clicking &ldquo;Approve &amp; submit&rdquo;, which presses that button once for you; if you turned on &ldquo;Tick &lsquo;I confirm this is true&rsquo; boxes&rdquo;, you are still the one making that statement
+          when you submit. AI-written answers, cover letters and follow-up notes can be wrong: check them before you send. Using the extension on an
+          employer&rsquo;s site is also subject to that site&rsquo;s own terms.
+        </p>
+        <p>
+          <strong>Filling applications on Rolearch&rsquo;s server.</strong> If you ask Rolearch to fill applications for you, it opens each employer&rsquo;s
+          form on its own server, fills it with your details, your resume and cover letter and the answers it writes, and stops before sending. An
+          application is sent only after you check it and click &ldquo;Approve &amp; send&rdquo;, unless you turned on &ldquo;Send them for me automatically&rdquo;; that click, or that setting, authorises Rolearch to press the
+          employer&rsquo;s Submit button once, in your name, with the answers shown to you, and you confirm they are accurate. If you turn on
+          &ldquo;Let Auto Apply make employer accounts for me&rdquo;, you also authorise Rolearch to create and sign in to accounts in your name on employers&rsquo; sites, accept those sites&rsquo; account terms for you, read the
+          codes and links they send to your Apply Inbox, and save your application there as a draft before you approve it. Rolearch never completes robot checks: those applications are left for you to send. If you let Auto Apply pick and fill jobs for you,
+          Rolearch also chooses which of your matches to prepare and fill, up to the number you set and your plan&rsquo;s limit; you can turn that off at any time.
+        </p>
+        <p>
+          <strong>Please know before you use automation.</strong> Rolearch is not the employer&rsquo;s agent and is not affiliated with the employer or the company that runs its application site. Some employers&rsquo; sites restrict or forbid automated tools in their own terms. An
+          employer may notice that a tool was used, ask for a robot check, limit or close an account, or turn an application away. Automation can also make mistakes. You choose whether to use it, and you are responsible for the applications sent in your name. Rolearch can&rsquo;t promise that an
+          employer receives, reads or accepts an application.
+        </p>
       </>
     ),
   },
@@ -241,7 +263,7 @@ export default function TermsPage() {
   return (
     <LegalPage
       title="Terms of Service"
-      updated="December 6, 2026"
+      updated="December 16, 2026"
       summary={[
         "Be 16 or older, give accurate details, and keep your account secure.",
         "Jobs link to employers' own pages; we check them but can't guarantee them.",

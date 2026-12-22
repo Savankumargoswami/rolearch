@@ -1,7 +1,7 @@
 // Rolearch's plans: one place for what each plan costs and includes, read by /pricing (and, once payments are on,
 // by the checks that enforce the monthly limits). Prices are in US dollars, billed monthly.
 
-export type PlanId = "free" | "pro" | "premium";
+export type PlanId = "free" | "pro" | "premium" | "agent";
 
 /** A feature's allowance on one plan: true (included), false (not included), "unlimited" (no monthly limit), or a monthly limit. */
 export type Allowance = boolean | number | "unlimited";
@@ -36,22 +36,46 @@ export const PLANS: Plan[] = [
     blurb: "For a serious career move: prepare, prove your skills and apply at volume.",
     highlights: ["Everything in Pro, with no monthly limits", "Unlimited tailored resumes", "Unlimited cover letters", "Interview preparation for any job", "Unlimited skill badge tests"],
   },
+  {
+    id: "agent",
+    name: "Auto Apply",
+    price: 49.99,
+    blurb: "Auto Apply finds the jobs you fit, prepares each application and fills the forms. You approve and press Submit.",
+    highlights: [
+      "Everything in Premium",
+      "Ranks new jobs for you every day",
+      "150 applications prepared a month: tailored resume and cover letter",
+      "Sends to jobs posted on Rolearch for you",
+      "Fills whole application forms on other sites",
+      "Works in the background: you approve what’s ready in one click",
+      "Follow-up reminders with a note written for you",
+    ],
+  },
 ];
 
 /** The comparison table: each row's allowance on Free, Pro and Premium. Numbers are per month. */
 /** A feature whose use is limited by plan, and checked where it runs (src/lib/billing.ts). */
-export type Metered = "ats" | "tailor" | "letter" | "badge" | "prep";
+export type Metered = "ats" | "tailor" | "letter" | "badge" | "prep" | "agent";
 
-export const FEATURE_ROWS: { key?: Metered; label: string; note?: string; free: Allowance; pro: Allowance; premium: Allowance }[] = [
-  { label: "Job search, job pages and job alerts", free: true, pro: true, premium: true },
-  { label: "Career roadmaps and career-change paths", free: true, pro: true, premium: true },
-  { label: "Application tracker", free: true, pro: true, premium: true },
-  { label: "Chrome and Edge extension", free: true, pro: true, premium: true },
-  { key: "ats", label: "ATS checks and job-fit reports", free: 5, pro: "unlimited", premium: "unlimited" },
-  { key: "tailor", label: "Tailored resumes", note: "Rewrites only from what your resume shows; never invents skills", free: 1, pro: 150, premium: "unlimited" },
-  { key: "letter", label: "Cover letters", free: false, pro: 150, premium: "unlimited" },
-  { key: "badge", label: "Skill badge tests", note: "Proctored tests with a badge employers can verify", free: 1, pro: 3, premium: "unlimited" },
-  { key: "prep", label: "Interview preparation", free: false, pro: false, premium: true },
+export const FEATURE_ROWS: { key?: Metered; label: string; note?: string; free: Allowance; pro: Allowance; premium: Allowance; agent: Allowance }[] = [
+  { label: "Job search, job pages and job alerts", free: true, pro: true, premium: true, agent: true },
+  { label: "Career roadmaps and career-change paths", free: true, pro: true, premium: true, agent: true },
+  { label: "Application tracker", free: true, pro: true, premium: true, agent: true },
+  { label: "Chrome and Edge extension", free: true, pro: true, premium: true, agent: true },
+  { key: "ats", label: "ATS checks and job-fit reports", free: 5, pro: "unlimited", premium: "unlimited", agent: "unlimited" },
+  { key: "tailor", label: "Tailored resumes", note: "Rewrites only from what your resume shows; never invents skills", free: 1, pro: 150, premium: "unlimited", agent: "unlimited" },
+  { key: "letter", label: "Cover letters", free: false, pro: 150, premium: "unlimited", agent: "unlimited" },
+  { key: "badge", label: "Skill badge tests", note: "Proctored tests with a badge employers can verify", free: 1, pro: 3, premium: "unlimited", agent: "unlimited" },
+  { key: "prep", label: "Interview preparation", free: false, pro: false, premium: true, agent: true },
+  {
+    key: "agent",
+    label: "Auto Apply: applications prepared",
+    note: "Daily matches, a tailored resume and cover letter for each job you approve, whole-form filling and follow-up reminders",
+    free: false,
+    pro: false,
+    premium: false,
+    agent: 150,
+  },
 ];
 
 export const usd = (n: number) => (n === 0 ? "$0" : `$${n.toFixed(2)}`);

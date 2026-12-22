@@ -10,14 +10,20 @@ const KEY = process.env.STRIPE_SECRET_KEY ?? "";
 export const stripeMode: "test" | "live" = KEY.startsWith("sk_live_") || KEY.startsWith("rk_live_") ? "live" : "test";
 
 /** Price ids (not secret) for each plan, per Stripe mode. */
-const PRICES: Record<typeof stripeMode, Record<"pro" | "premium", string>> = {
-  test: { pro: "price_1UkFrhIy5T5KVh8baaMNHvhZ", premium: "price_1UkFszIy5T5KVh8bb9nUDt6Y" },
-  live: { pro: "price_1UkdftRAgrr1LAS8mXbL61QZ", premium: "price_1UkdgmRAgrr1LAS8szRuODQM" },
+// agent: empty until the Auto Apply plan's price is made in Stripe; until then the plan shows "Available soon" and the job
+// agent stays part of Pro and Premium (lib/agent.ts agentAllowed).
+const PRICES: Record<typeof stripeMode, Record<PaidPlan, string>> = {
+  test: { pro: "price_1UkFrhIy5T5KVh8baaMNHvhZ", premium: "price_1UkFszIy5T5KVh8bb9nUDt6Y", agent: "" },
+  live: { pro: "price_1UkdftRAgrr1LAS8mXbL61QZ", premium: "price_1UkdgmRAgrr1LAS8szRuODQM", agent: "" },
 };
 export const priceIds = PRICES[stripeMode];
 
-export function planForPrice(priceId: string): "pro" | "premium" | null {
-  return priceId && priceId === priceIds.pro ? "pro" : priceId && priceId === priceIds.premium ? "premium" : null;
+export type PaidPlan = "pro" | "premium" | "agent";
+export const PAID_PLANS: PaidPlan[] = ["pro", "premium", "agent"];
+
+export function planForPrice(priceId: string): PaidPlan | null {
+  if (!priceId) return null;
+  return PAID_PLANS.find((p) => priceIds[p] === priceId) ?? null;
 }
 
 /**
@@ -25,6 +31,10 @@ export function planForPrice(priceId: string): "pro" | "premium" | null {
  * production deployment leaves the plans "available soon", so test keys can never charge (or fail to charge) real people.
  */
 export const paymentsOpen = Boolean(KEY && priceIds.pro && priceIds.premium && (process.env.VERCEL_ENV !== "production" || stripeMode === "live"));
+
+/** A plan that can be bought now (the Auto Apply plan once its Stripe price is set). */
+export const planOpen = (p: PaidPlan) => paymentsOpen && Boolean(priceIds[p]);
+export const agentPlanOpen = planOpen("agent");
 
 /** Stripe Managed Payments (Stripe is the seller of record and handles sales tax and VAT). STRIPE_MANAGED_PAYMENTS=off turns it off. */
 export const managedPayments = process.env.STRIPE_MANAGED_PAYMENTS !== "off";
@@ -96,6 +106,7 @@ const NAMES: Record<Metered, string> = {
   letter: "cover letters",
   badge: "skill badge tests",
   prep: "Interview preparation",
+  agent: "applications prepared by Auto Apply",
 };
 
 function resetText(m: Membership): string {
@@ -104,10 +115,11 @@ function resetText(m: Membership): string {
 
 function blocked(m: Membership, key: Metered, limit: number): Gate {
   if (limit === 0) {
+    if (key === "agent") return { ok: false, message: "The Auto Apply is part of the Auto Apply plan. See the plans at rolearch.com/pricing." };
     const plan = key === "prep" ? "Premium" : "Pro or Premium";
     return { ok: false, message: `${NAMES[key]} ${key === "prep" ? "is" : "are"} part of ${plan}. See the plans at rolearch.com/pricing.` };
   }
-  const more = m.plan === "premium" ? "" : " For more, see the plans at rolearch.com/pricing.";
+  const more = m.plan === "premium" || m.plan === "agent" ? "" : " For more, see the plans at rolearch.com/pricing.";
   return { ok: false, message: `You've used your ${limit} ${NAMES[key]} for this month. They reset on ${resetText(m)}.${more}` };
 }
 
@@ -153,8 +165,8 @@ export async function canStartBadge(userId: string, skill: string, level: string
 }
 
 /** This month's use of each counted feature, for the billing page. */
-export async function usage(userId: string, m: Membership, client?: Db): Promise<Record<"ats" | "tailor" | "letter" | "badge", number>> {
-  const out = { ats: 0, tailor: 0, letter: 0, badge: 0 };
+export async function usage(userId: string, m: Membership, client?: Db): Promise<Record<"ats" | "tailor" | "letter" | "badge" | "agent", number>> {
+  const out = { ats: 0, tailor: 0, letter: 0, badge: 0, agent: 0 };
   try {
     const db = client ?? (await createClient());
     const since = monthStart(m).toISOString();
@@ -164,6 +176,10 @@ export async function usage(userId: string, m: Membership, client?: Db): Promise
     ]);
     for (const r of (rows.data ?? []) as { kind: keyof typeof out }[]) if (r.kind in out) out[r.kind]++;
     out.badge = Number((badges.data as { started?: number } | null)?.started ?? 0);
+    if (m.plan === "agent") {
+      const { count } = await db.from("agent_picks").select("id", { count: "exact", head: true }).eq("user_id", userId).gte("prepared_at", since);
+      out.agent = count ?? 0;
+    }
   } catch {
     // before db/064: show zeros
   }

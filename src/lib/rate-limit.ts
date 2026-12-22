@@ -12,6 +12,10 @@ export const LIMITS = {
   letter: { max: 10, minutes: 60 },
   prep: { max: 10, minutes: 60 },
   feedback: { max: 40, minutes: 60 },
+  fill: { max: 60, minutes: 60 },
+  cloud: { max: 900, minutes: 60 },
+  learn: { max: 200, minutes: 60 },
+  reveal: { max: 20, minutes: 60 },
 } as const;
 export type LimitKind = keyof typeof LIMITS;
 

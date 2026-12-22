@@ -1,0 +1,3 @@
+# Cloud apply worker (rolearch_worker/cloud_apply.py): the job worker's packages plus a real browser.
+-r requirements.txt
+playwright==1.64.0

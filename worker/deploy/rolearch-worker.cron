@@ -2,3 +2,6 @@
 # The server runs on UTC.
 15 0,8,16 * * * root /opt/worker/run-refresh.sh
 30 3 * * * root find /opt/worker/logs -name 'refresh-*.log' -mtime +14 -delete
+# Auto Apply background jobs (run-background.sh): every 15 minutes, never two at once. One log per day, kept 14 days.
+*/15 * * * * root flock -n /tmp/rolearch-background.lock sh -c '/opt/worker/run-background.sh >> /opt/worker/logs/background-$(date -u +\%F).log 2>&1'
+35 3 * * * root find /opt/worker/logs -name 'background-*.log' -mtime +14 -delete

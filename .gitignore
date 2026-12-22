@@ -46,3 +46,6 @@ next-env.d.ts
 /worker/state/
 __pycache__/
 *.pyc
+
+# Auto Apply background jobs bundle (built by scripts/background/build.sh at deploy time)
+/worker/background/

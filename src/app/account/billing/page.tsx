@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
-import { membership, nextReset, paymentsOpen, usage } from "@/lib/billing";
+import { membership, nextReset, PAID_PLANS, planOpen, usage } from "@/lib/billing";
 import { limitOf, PLANS, usd, type Metered } from "@/lib/plans";
 import { requireMember } from "@/lib/require-member";
 import { BillingActions, Activating, Changed, Welcome } from "./billing-actions";
@@ -16,6 +16,7 @@ const ROWS: { key: Exclude<Metered, "prep">; label: string }[] = [
   { key: "tailor", label: "Tailored resumes" },
   { key: "letter", label: "Cover letters" },
   { key: "badge", label: "Skill badge tests" },
+  { key: "agent", label: "Applications Auto Apply prepared" },
 ];
 
 const day = (iso: string | Date) =>
@@ -68,10 +69,10 @@ async function Billing({ searchParams }: { searchParams: Promise<{ welcome?: str
               href="/pricing"
               className="inline-flex min-h-12 items-center rounded-full bg-ink px-6 font-medium text-paper transition-transform duration-150 hover:bg-ink/90 active:scale-[0.96]"
             >
-              {paymentsOpen ? "See Pro and Premium" : "See the plans"}
+              See the plans
             </Link>
           ) : (
-            <BillingActions plan={m.plan} cancelled={Boolean(m.cancelAt)} />
+            <BillingActions plan={m.plan} cancelled={Boolean(m.cancelAt)} open={PAID_PLANS.filter(planOpen)} />
           )}
         </div>
       </section>
@@ -82,7 +83,7 @@ async function Billing({ searchParams }: { searchParams: Promise<{ welcome?: str
         </h2>
         <p className="mt-1 text-sm text-muted">Resets on {day(nextReset(m))}.</p>
         <dl className="mt-4 divide-y divide-line">
-          {ROWS.map((r) => {
+          {ROWS.filter((r) => r.key !== "agent" || m.plan === "agent").map((r) => {
             const limit = limitOf(m.plan, r.key);
             const value =
               limit === 0 ? "Not included" : Number.isFinite(limit) ? `${Math.min(used[r.key], limit)} of ${limit}` : `${used[r.key]} used · no limit`;

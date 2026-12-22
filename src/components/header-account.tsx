@@ -55,6 +55,7 @@ export async function HeaderAccount() {
   const items: MenuItem[] = [
     { href: "/dashboard", label: t("nav.dashboard"), icon: "dashboard" },
     company ? { href: "/hire", label: t("nav.hiring"), icon: "hiring" } : { href: "/tracker", label: t("nav.tracker"), icon: "tracker" },
+    ...(company ? [] : [{ href: "/agent", label: "Auto Apply", icon: "agent" } as MenuItem]),
     { href: "/discover", label: t("nav.discover"), icon: "discover" },
     { href: "/gaps", label: t("nav.gaps"), icon: "gaps" },
     { href: "/account/resumes", label: t("nav.versions"), icon: "versions" },

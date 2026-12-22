@@ -39,6 +39,7 @@ const sections: LegalSection[] = [
             <><strong>Posts and follows:</strong> what you post (text, links, images) and who you follow.</>,
             <><strong>Applications on Rolearch:</strong> when you apply to a job posted on Rolearch, a copy of your profile and resume as sent, your answers to the employer&rsquo;s questions, your note, your match and ATS scores, and the application&rsquo;s status and messages.</>,
             <><strong>Job tracker:</strong> jobs you save or mark as applied, their status and your notes.</>,
+            <><strong>Auto Apply (if you use it):</strong> the jobs you want (roles, places, work setup, minimum pay), your answers for application forms (phone, work authorization, sponsorship, start date, expected pay, relocation, and notes), the jobs it finds and their fit scores, the resumes and cover letters it tailors, and follow-up notes it drafts. You can also choose answers to the voluntary equal-opportunity questions (gender, race or ethnicity, veteran status, disability); these are optional, leaving them empty means &ldquo;I don&rsquo;t wish to answer&rdquo;, and they are used only to answer those questions on application forms you fill with the extension.</>,
             <><strong>Company accounts and job posts:</strong> jobs a company posts, page-view counts for those jobs, and the company&rsquo;s pipeline stages, notes and messages about its applicants.</>,
             <><strong>ATS checks:</strong> a resume you upload to check against a job is processed to produce a score and suggestions. We don&rsquo;t keep that file or the improved version after your session.</>,
             <><strong>Technical data:</strong> sign-in cookies, and the IP address, browser type and request logs our hosting providers record to run and protect the service.</>,
@@ -54,9 +55,31 @@ const sections: LegalSection[] = [
           alerts off or deleting your account removes it.
         </p>
         <p>
-          <strong>Rolearch browser extension:</strong> it reads a page only when you click its button, and only the tab you&rsquo;re on. It takes the job
-          title, company, link and description from that page and opens them in the free job-fit check on rolearch.com. It doesn&rsquo;t read your
-          browsing history, other tabs, or anything on pages where you don&rsquo;t click it, and it sends nothing anywhere else.
+          <strong>Rolearch browser extension:</strong> it reads a page only when you click its button, and only the tab you&rsquo;re on (plus a form inside
+          that page from another site, if you allow that site). For the job-fit check, it takes the job title, company, link and description and opens them on
+          rolearch.com. When you click &ldquo;Fill this application&rdquo; on an employer&rsquo;s form, it sends the form&rsquo;s questions and the page&rsquo;s
+          address and title to Rolearch, which answers them from your profile, the answers you gave Auto Apply and the job; it then fills the form in your browser. If
+          you turned on &ldquo;Press Next for me&rdquo;, it moves through the form&rsquo;s pages. It presses the employer&rsquo;s Submit button only when you click &ldquo;Approve &amp;
+          submit&rdquo;. For a job Auto Apply prepared, after the application is sent it tells Rolearch that the employer confirmed your application, so the job shows as applied in your tracker. It doesn&rsquo;t read your
+          browsing history, other tabs, or pages where you don&rsquo;t click it, doesn&rsquo;t read passwords, and sends nothing to anyone except Rolearch and the
+          employer&rsquo;s form you fill. Connecting it to your account creates a key we store only as a hash; disconnecting removes it.
+        </p>
+        <p>
+          <strong>Applications Rolearch fills for you:</strong> if you ask Rolearch to fill applications on its server, it opens each employer&rsquo;s form
+          in a browser on Rolearch&rsquo;s server and fills it with the same details the extension would use. While it fills, nothing is sent to the employer.
+          We keep the answers it gave and a picture of the filled form so you can check them; you can change any answer. Only after you click
+          &ldquo;Approve &amp; send&rdquo; does it send that application to that employer, and then the employer receives what you approved. We email you when
+          applications are ready to check. If you let Auto Apply pick jobs for you, it picks them from your matches; we keep your time zone, so its messages don&rsquo;t
+          arrive at night. If you turn on automatic sending, it sends finished applications without waiting for your approval, up to the number a day you set.
+        </p>
+        <p>
+          <strong>Apply Inbox:</strong> Auto Apply gives you a private address on apply.rolearch.com to use on applications instead of your personal email.
+          Email sent to it is received and stored by Rolearch on its own server (not passed through another email service) and shown to you in Auto Apply. Rolearch
+          reads it automatically only to find sign-up codes and email-check links from job sites, and employers&rsquo; confirmations that they received your
+          application. When an employer writes to you, we email your account address to say who wrote, not what they wrote. If you allow it, Auto Apply makes the
+          accounts some employers&rsquo; job sites ask for (such as Workday) in your name with this address and a password it generates. We keep each password
+          encrypted and show it only to you, in Auto Apply. Rolearch never tries to get past a robot check on another site. You don&rsquo;t need to connect a
+          personal Gmail or Outlook account for any of this.
         </p>
       </>
     ),
@@ -72,6 +95,7 @@ const sections: LegalSection[] = [
           "To calculate your match with jobs, show missing skills, and suggest free learning resources.",
           "To read resumes you upload, score them against a job, and suggest improvements.",
           "To review posts before they're published, so the feed stays limited to projects, outputs and resources.",
+          "To run Auto Apply, if you turn it on: finding and ranking jobs for you each day, tailoring your resume and cover letter for the ones you approve, sending applications to jobs posted on Rolearch only if you allowed it, answering application forms you fill with the extension, and reminding you to follow up.",
           "To run hiring on Rolearch: sending your application to the employer you chose, showing you its status, and giving employers their pipeline and job statistics.",
           "To review job posts before they're published, so only genuine, lawful jobs appear.",
           "To send account emails, such as confirming your email address (see “Emails from Rolearch” below). We don't send marketing email without your consent.",
@@ -88,7 +112,9 @@ const sections: LegalSection[] = [
       <>
         <p>
           Some features use Claude, an AI model from Anthropic, acting as our service provider. When you upload a resume, write a post, run an ATS check,
-          or a company posts a job, the relevant text and images are sent to Anthropic to process that request. Match and ATS scores attached to an
+          or a company posts a job, the relevant text and images are sent to Anthropic to process that request. If you use Auto Apply, your profile,
+          the answers you gave Auto Apply, the job description and the questions on an application form you fill are sent to Anthropic to tailor your resume, write your
+          cover letter and follow-up notes, and draft answers; check what it fills before you submit. Match and ATS scores attached to an
           application are calculated by Rolearch&rsquo;s own scoring, not by an AI deciding on your application.
         </p>
         <p>
@@ -108,7 +134,7 @@ const sections: LegalSection[] = [
           <><strong>Only you</strong> can see your email address, your uploaded resume file and your account details.</>,
           <><strong>Employers you apply to on Rolearch</strong> see what the apply page lists before you send: your name, email, headline, location, links, photo, resume, answers, note and your match and ATS scores for that job. Only that employer sees them. Company notes about you are private to the company.</>,
           <><strong>Employers on their own sites:</strong> for jobs that link to an employer&rsquo;s careers page, you apply there, and what you share is governed by their privacy policy.</>,
-          <><strong>Only you</strong> see your job tracker.</>,
+          <><strong>Only you</strong> see your job tracker and Auto Apply, including your equal-opportunity answers. Those answers reach an employer only when you send that employer&rsquo;s form: with the extension, or by approving an application Rolearch filled for you.</>,
         ]}
       />
     ),
@@ -124,6 +150,8 @@ const sections: LegalSection[] = [
             <><strong>Supabase</strong>: database, sign-in and file storage.</>,
             <><strong>Vercel</strong>: website hosting.</>,
             <><strong>Anthropic</strong>: AI processing described above.</>,
+            <><strong>Stripe</strong>: payments for paid plans. It receives your email address and payment details; we never see or store your full card number.</>,
+            <><strong>Apple, Google and Expo</strong>: delivering notifications to the Rolearch phone app, if you allow them. They receive a device address and the notification&rsquo;s short title and text.</>,
             <><strong>Email delivery provider</strong>: sending account emails from {NOREPLY_EMAIL}. It receives your email address and the message, only to deliver it.</>,
           ]}
         />
@@ -140,8 +168,9 @@ const sections: LegalSection[] = [
     body: (
       <>
         <p>
-          Account emails come only from <strong>{NOREPLY_EMAIL}</strong>, sent through our email delivery provider. Today that means the link to confirm your
-          email address when you create an account; as features grow, it may include security notices and updates about applications you send on Rolearch.
+          Account emails come only from <strong>{NOREPLY_EMAIL}</strong>, sent through our email delivery provider. This includes the link to confirm your
+          email address when you create an account, security notices, updates about applications you send on Rolearch, and, if you use Auto Apply with
+          &ldquo;Remind me to follow up&rdquo; on, a reminder when an application has had no reply for a week (turn it off in Auto Apply setup).
         </p>
         <Points
           items={[
@@ -181,6 +210,9 @@ const sections: LegalSection[] = [
           "ATS check uploads: not stored after the check.",
           "Applications: for as long as the job's employer keeps its account, and up to 2 years after the job closes; you can withdraw an application at any time, and we delete it on request.",
           "Job tracker: until you remove a job or close your account.",
+          "Auto Apply settings, answers, found jobs and drafts: until you change or delete them, or close your account. Extension keys: until you disconnect the extension.",
+          "Applications Rolearch fills for you: the answers given, kept with Auto Apply until you delete it or close your account; pictures of filled forms: 30 days after the application is finished.",
+          "Apply Inbox email: 120 days after it arrives. Employer accounts Auto Apply made for you (site, login and encrypted password): until you close your account.",
           "Hosting and security logs: for the limited period our providers keep them.",
         ]}
       />
@@ -247,7 +279,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy Policy"
-      updated="November 8, 2026"
+      updated="December 16, 2026"
       summary={[
         "We collect what the service needs: your account, profile, posts and the resumes you upload.",
         "Your profile and posts are visible to signed-in members only; your resume file is private.",
@@ -255,6 +287,7 @@ export default function PrivacyPage() {
         "AI features run on Anthropic's Claude, which doesn't train on your data.",
         "You can edit or delete your information, or ask us for a copy, at any time.",
         "Applying on Rolearch shares your profile and resume with that employer only, and you see what's sent first.",
+        "Auto Apply and browser extension fill forms for you; nothing is sent on other sites until you approve it, press Submit yourself, or turn on automatic sending. Equal-opportunity answers are optional and private to you.",
         "Account emails come only from noreply@rolearch.com, which never asks for your password or payment details.",
         "Questions: admin@rolearch.com.",
       ]}
