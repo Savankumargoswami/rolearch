@@ -13,10 +13,10 @@
 // Workday and other employers' sites; what it can't finish there comes back to them.
 import "server-only";
 import { getJob } from "@/data/db";
-import { agentAllowed, agentMonth, LEASE_MS, loadAgent, preparePick, runAgent, WAITING_NOTE, WORKING_NOTE, type AgentProfile, type Pick, type Tier } from "@/lib/agent";
+import { agentAllowed, agentMonth, LEASE_MS, loadAgent, preparePick, runAgent, type AgentProfile, type Pick, type Tier } from "@/lib/agent";
 import { accountsAllowed } from "@/lib/apply-inbox";
 import { queueCloud } from "@/lib/cloud-apply";
-import { extensionReady, serverReady } from "@/lib/cloud-hosts";
+import { extensionReady, serverReady, WAITING_NOTE, WORKING_NOTE } from "@/lib/cloud-hosts";
 import type { Who } from "@/lib/resume-tools";
 
 type Db = Who["db"];

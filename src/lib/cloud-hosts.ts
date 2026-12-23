@@ -54,3 +54,7 @@ export function extensionReady(applyUrl: string) {
     return false;
   }
 }
+
+/** The notes on approved jobs being prepared. The member can close the page: the background finishes what it left. */
+export const WAITING_NOTE = "Waiting to be prepared. You can close this page.";
+export const WORKING_NOTE = "Being prepared now. You can close this page.";

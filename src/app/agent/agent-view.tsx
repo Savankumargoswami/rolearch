@@ -13,6 +13,7 @@ import type { PilotStatus } from "@/lib/autopilot";
 import { CloudPanel } from "./cloud-view";
 import { InboxPanel } from "./inbox-view";
 import { PilotPanel } from "./pilot-view";
+import { ProgressPanel } from "./progress-view";
 import { appliedThere, connectExtension, decidePicks, disconnectExtensionAction, followUpAction, prepareOne, runNow, saveInboxAction, saveSetup, startPreparingAction } from "./actions";
 
 const TIERS: { id: Tier; label: string; lead: string; tone: string }[] = [
@@ -49,7 +50,7 @@ export function AgentView({ initialAgent, initialPicks, initialSummary, initialC
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [progress, setProgress] = useState<{ done: number; total: number; id: string } | null>(null);
 
   const refresh = async () => {
     const r = await fetch("/agent/data", { cache: "no-store" }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
@@ -61,6 +62,14 @@ export function AgentView({ initialAgent, initialPicks, initialSummary, initialC
       if (r.pilot !== undefined) setPilot(r.pilot);
       if (r.inbox) setInbox(r.inbox);
     }
+  };
+  // Only the jobs and how far each one is, for the live progress list.
+  const look = async () => {
+    const r = await fetch("/agent/data?only=progress", { cache: "no-store" }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+    if (!r) return false;
+    setPicks(r.picks);
+    setCloud(r.cloud);
+    return true;
   };
   const flip = (id: string) =>
     setChosen((s) => {
@@ -97,7 +106,7 @@ export function AgentView({ initialAgent, initialPicks, initialSummary, initialC
     setBusy("prepare");
     setMsg(null);
     const queue = [...approved];
-    setProgress({ done: 0, total: queue.length });
+    setProgress({ done: 0, total: queue.length, id: queue[0]?.id ?? "" });
     const started = await startPreparingAction();
     if (!started.ok) {
       setMsg({ ok: false, text: started.message });
@@ -111,7 +120,7 @@ export function AgentView({ initialAgent, initialPicks, initialSummary, initialC
         setMsg({ ok: false, text: `${r.message} The rest stay approved, and Auto Apply tries them again by itself.` });
         break;
       } else setMsg({ ok: false, text: r.message });
-      setProgress({ done: i + 1, total: queue.length });
+      setProgress({ done: i + 1, total: queue.length, id: queue[i + 1]?.id ?? "" });
     }
     setProgress(null);
     await refresh(); // the forms now being filled
@@ -179,6 +188,8 @@ export function AgentView({ initialAgent, initialPicks, initialSummary, initialC
 
       {agent && !editing && profileReady ? <PilotPanel pilot={agent.answers.autopilot} status={pilot} accounts={Boolean(inbox?.accounts)} onSaved={refresh} /> : null}
       {agent && !editing && inbox ? <InboxPanel inbox={inbox} onRefresh={refresh} /> : null}
+
+      <ProgressPanel picks={picks} cloud={cloud} accounts={Boolean(inbox?.accounts)} preparing={progress?.id ?? ""} pilotOn={Boolean(agent?.answers.autopilot.on)} onProgress={look} onRefresh={refresh} />
 
       {summary.total ? <Applications summary={summary} onChange={refresh} /> : null}
 
@@ -410,7 +421,7 @@ function NeedAccounts({ picks, onAllowed }: { picks: Pick[]; onAllowed: () => Pr
     setBusy(false);
   };
   return (
-    <section aria-labelledby="need-h" className="rounded-2xl border border-signal/60 bg-signal/10 p-5">
+    <section id="need-accounts" aria-labelledby="need-h" className="scroll-mt-24 rounded-2xl border border-signal/60 bg-signal/10 p-5">
       <h2 id="need-h" className="font-semibold text-balance">
         {n === 1 ? "1 application is" : `${n} applications are`} not sent: the employer’s site needs an account
       </h2>

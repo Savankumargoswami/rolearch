@@ -1,10 +1,11 @@
 "use client";
 
-import { ArrowUpRight, Check, Cloud, Loader2, Send, Undo2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Check, Cloud, Loader2, Send, Undo2 } from "lucide-react";
+import { useState } from "react";
 import type { Pick } from "@/lib/agent";
 import type { CloudAnswer, CloudApply } from "@/lib/cloud-apply";
 import { serverReady } from "@/lib/cloud-hosts";
+import { canRetry, Steps } from "./progress-view";
 import { approveCloudAction, cancelCloudAction, queueCloudAction, saveCloudAnswersAction } from "./actions";
 
 // Cloud apply on /agent (db/075): choose prepared applications for Rolearch's server to fill, then check each filled
@@ -13,8 +14,6 @@ import { approveCloudAction, cancelCloudAction, queueCloudAction, saveCloudAnswe
 const primary = "inline-flex min-h-11 shrink-0 whitespace-nowrap items-center justify-center gap-2 rounded-full bg-ink px-5 font-medium text-paper hover:bg-ink-hover disabled:opacity-50";
 const outline = "inline-flex min-h-11 shrink-0 whitespace-nowrap items-center justify-center gap-2 rounded-full border border-ink/25 px-5 font-medium hover:border-ink disabled:opacity-50";
 const field = "w-full rounded-xl border border-line bg-paper/40 px-3 py-2 text-[0.95rem]";
-const ACTIVE: CloudApply["status"][] = ["queued", "filling", "approved", "submitting"];
-const AGAIN: CloudApply["status"][] = ["failed", "cancelled"]; // "needs_you" ones need the member (sign-in, robot check): the extension, not another try
 const answered = (a: CloudAnswer) => (a.kind === "multi" ? a.values.length > 0 : a.value.trim() !== "");
 const missingOf = (answers: CloudAnswer[]) => answers.filter((a) => a.required && !answered(a)).length;
 
@@ -23,20 +22,11 @@ export function CloudPanel({ picks, cloud, accounts, onRefresh }: { picks: Pick[
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const byPick = new Map(cloud.map((c) => [c.pickId, c]));
-  const canFill = picks.filter((p) => p.status === "ready" && serverReady(p.applyUrl, accounts) && (!byPick.has(p.id) || AGAIN.includes(byPick.get(p.id)!.status)));
-  const working = cloud.some((c) => ACTIVE.includes(c.status));
+  const canFill = picks.filter((p) => p.status === "ready" && serverReady(p.applyUrl, accounts) && (!byPick.has(p.id) || canRetry(byPick.get(p.id)!)));
   const waiting = cloud.filter((c) => c.status === "filled");
   const clean = waiting.filter((c) => !c.partial && !missingOf(c.answers));
-  const done = cloud.filter((c) => !ACTIVE.includes(c.status) && c.status !== "filled" && c.status !== "cancelled");
 
-  // While the server works, look again every 20 seconds.
-  useEffect(() => {
-    if (!working) return;
-    const t = setInterval(() => void onRefresh(), 20_000);
-    return () => clearInterval(t);
-  }, [working, onRefresh]);
-
-  if (!canFill.length && !cloud.length) return null;
+  if (!canFill.length && !waiting.length && !msg) return null;
 
   const fill = async (ids: string[]) => {
     if (!ids.length) return;
@@ -119,14 +109,6 @@ export function CloudPanel({ picks, cloud, accounts, onRefresh }: { picks: Pick[
         </div>
       ) : null}
 
-      {working ? (
-        <p className="mt-4 flex items-center gap-2 text-sm">
-          <Loader2 aria-hidden="true" className="size-4 animate-spin" />
-          {cloud.filter((c) => c.status === "queued" || c.status === "filling").length ? `Filling ${cloud.filter((c) => c.status === "queued" || c.status === "filling").length}… a few minutes each. You can close this page.` : ""}{" "}
-          {cloud.filter((c) => c.status === "approved" || c.status === "submitting").length ? `Sending ${cloud.filter((c) => c.status === "approved" || c.status === "submitting").length}…` : ""}
-        </p>
-      ) : null}
-
       {waiting.length ? (
         <div className="mt-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -147,86 +129,7 @@ export function CloudPanel({ picks, cloud, accounts, onRefresh }: { picks: Pick[
           </ul>
         </div>
       ) : null}
-
-      {done.length ? (
-        <div className="mt-6">
-          <h3 className="font-semibold">Done</h3>
-          <ul className="mt-2 divide-y divide-line rounded-xl border border-line">
-            {done.map((c) => (
-              <li key={c.id} className="px-4 py-3 text-sm">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <span className="font-medium">
-                    {c.title} <span className="font-normal text-muted">· {c.company}</span>
-                  </span>
-                  {c.status === "needs_you" && NOTHING_TO_DO[c.problem] ? <span className="font-semibold text-muted">{NOTHING_TO_DO[c.problem]}</span> : <StatusTag status={c.status} />}
-                </div>
-                {c.note ? <p className="mt-1 text-muted">{c.note}</p> : null}
-                <Steps steps={NOTHING_TO_DO[c.problem] ? c.steps.filter((s) => s.event !== "needs_you") : c.steps} />
-                {(c.status === "needs_you" && !NOTHING_TO_DO[c.problem]) || c.status === "failed" || c.status === "unconfirmed" ? <ApplyLink pick={picks.find((p) => p.id === c.pickId)} /> : null}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
     </section>
-  );
-}
-
-/** Handed back, but there is nothing for the member to do. */
-const NOTHING_TO_DO: Record<string, string> = { closed: "Job closed", duplicate: "Already sent", already: "Already applied" };
-
-// What Rolearch's browser did, in the member's words. Events not listed here are for the logs only.
-const STEP: Record<string, string> = {
-  account_made: "Made your account on the employer’s site",
-  sign_in: "Signed in to the employer’s site",
-  workday: "Followed the job to the employer’s Workday site",
-  verify_ok: "Confirmed your email from your Apply Inbox",
-  last_page: "Reached the last page",
-  filled: "Filled the application",
-  retry: "Something broke, so it tried again later",
-  pressed: "Pressed the employer’s Submit button",
-  duplicate_stopped: "Stopped: already sent before",
-  sent: "The employer confirmed it",
-  unconfirmed: "The employer’s page didn’t confirm it",
-  needs_you: "Handed it to you",
-};
-function Steps({ steps }: { steps: CloudApply["steps"] }) {
-  const shown = steps.filter((s) => STEP[s.event]);
-  if (!shown.length) return null;
-  return (
-    <details className="mt-1 text-sm">
-      <summary className="cursor-pointer text-muted">What happened</summary>
-      <ol className="mt-2 flex flex-col gap-1">
-        {shown.map((s, i) => (
-          <li key={i} className="flex gap-3">
-            <time dateTime={s.at} suppressHydrationWarning className="w-32 shrink-0 text-muted tabular-nums">
-              {new Date(s.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
-            </time>
-            <span>{STEP[s.event]}</span>
-          </li>
-        ))}
-      </ol>
-    </details>
-  );
-}
-
-function StatusTag({ status }: { status: CloudApply["status"] }) {
-  const label: Partial<Record<CloudApply["status"], [string, string]>> = {
-    sent: ["Sent", "text-[#1f7a4d]"],
-    unconfirmed: ["Pressed Submit: check your email", "text-signal-ink"],
-    needs_you: ["Needs you", "text-[#2c5585]"],
-    failed: ["Didn’t work", "text-[#b42318]"],
-  };
-  const [text, tone] = label[status] ?? [status, "text-muted"];
-  return <span className={`font-semibold ${tone}`}>{text}</span>;
-}
-
-function ApplyLink({ pick }: { pick?: Pick }) {
-  if (!pick?.applyUrl) return null;
-  return (
-    <a href={pick.applyUrl} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex items-center gap-1 font-semibold text-signal-ink underline">
-      Open the application <ArrowUpRight aria-hidden="true" className="size-3.5" />
-    </a>
   );
 }
 

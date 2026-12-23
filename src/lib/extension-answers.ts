@@ -41,10 +41,16 @@ export function cleanQuestions(raw: unknown): Question[] {
     .filter((q) => q.id && q.label.length > 1 && (q.kind === "choice" || q.kind === "multi" ? q.options.length > 0 : true));
 }
 
+// Questions that check whether a person or an AI is filling in the form. Only the member can answer those.
+const ASKS_IF_AI =
+  /\b(if|are|is|were) (you|this)('re| are| is)?\b[^.?!]{0,40}\b(an? )?(ai|a\.i\.|llm|bot|robot|human|language model|automated|artificial intelligence)\b(?! (resources|team|role|position|engineer|company))|\b(ai|llm|bot|language model)\b[^.?!]{0,30}\b(agents?|assistants?|models?)\b[^.?!]{0,60}\b(reading|filling|completing|list|write|include|answer|type|enter)\b|\b(did|do|have) you (use|used)\b[^?]{0,60}\b(ai|chatgpt|claude|llm|artificial intelligence)\b[^?]{0,60}\b(appl(y|ication)|answers?|form|respon\w+|complet\w+|writ\w+|fill\w*)\b/i;
+
 const SYSTEM = `You fill in a job application form for the applicant, answering as them (first person), from their resume, their saved answers and the job. Each question has an id, a kind and, for choices, the exact options.
 
 Rules:
 - Be truthful. Use only facts in the resume, the saved answers and the notes. Never invent employers, degrees, licenses, certifications, clearances, dates, numbers or skills. If a question can't be answered from those, answer "" so the applicant answers it.
+- Personal tastes and stories the resume and saved answers don't mention (favorite food, hobbies, fun facts): answer "".
+- Questions that check whether a person or an AI is filling in the form, or whether AI was used on it: answer "". Never claim to be a human.
 - choice: answer with exactly one option, copied character for character from its options. multi: "values" holds the options that apply, copied exactly. Otherwise answer in "value" and leave "values" empty.
 - number: digits only. Years of experience with something: count the years in the resume roles where it was used (round down; 0 if never). date: the format the question shows, else MM/DD/YYYY.
 - Gender, race or ethnicity, Hispanic or Latino, veteran status, disability, sexual orientation, transgender, pronouns: use the applicant's saved answer, choosing the option that means the same. If they saved none, choose the option that declines to answer ("I don't wish to answer", "Decline to self-identify", "Prefer not to say"); if there is no such option, answer "".
@@ -116,7 +122,7 @@ export async function answerQuestions(
     const answers: Answer[] = [];
     for (const x of o.answers) {
       const q = byId.get(x.id);
-      if (!q) continue;
+      if (!q || ASKS_IF_AI.test(q.label)) continue;
       // Choices must be one of the form's own options.
       if (q.kind === "choice") {
         const v = q.options.find((opt) => opt === x.value.trim()) ?? q.options.find((opt) => opt.toLowerCase() === x.value.trim().toLowerCase());

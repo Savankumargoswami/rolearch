@@ -475,6 +475,17 @@ async function rolearchFillOnce(data, opts) {
   const emptySelect = (el) => !el.value || placeholderOption(el.options[el.selectedIndex] || { value: "", textContent: "" });
 
   // ---- 1. Fixed rules: text boxes, text areas, drop-downs and files.
+  // Some forms (Ashby) have an optional "Autofill from resume" box besides the real Resume box. A file put there makes the
+  // site read it and rewrite the whole form while it is being filled, so it is left alone when there is a real one.
+  const autofillBox = (el) => {
+    for (let n = el, i = 0; n && n !== document.body && i < 7; n = n.parentElement, i++) {
+      if (n.querySelectorAll("input:not([type=hidden]), textarea, select").length > 1) return false;
+      if (/auto-?fill/i.test(n.textContent || "")) return true;
+    }
+    return false;
+  };
+  const fileBoxes = [...document.querySelectorAll("input[type=file]")];
+  const skipFiles = new Set(fileBoxes.some((e) => !autofillBox(e) && /resume|résumé|\bcv\b/i.test(labelOf(e))) ? fileBoxes.filter(autofillBox) : []);
   const inEntry = (el) => /^(workexperience|education|certifications?|languages?)-\d/i.test(el.id || "");
   for (const el of document.querySelectorAll("input, textarea, select")) {
     if (!visible(el) && el.type !== "file") continue;
@@ -486,6 +497,7 @@ async function rolearchFillOnce(data, opts) {
     const a = answerFor(label, el);
     if (!a) continue;
     if (a.kind === "file") {
+      if (skipFiles.has(el)) continue;
       if (!a.file || (el.files?.length && !ours(el))) continue;
       try {
         const bytes = Uint8Array.from(atob(a.file.base64), (c) => c.charCodeAt(0));
@@ -789,6 +801,19 @@ async function rolearchFillOnce(data, opts) {
         touched.add(skillBox);
       }
     }
+  }
+
+  // A page that redraws itself after an upload can empty boxes filled above, or swap them for new ones: fill those again.
+  for (const el of document.querySelectorAll("input, textarea")) {
+    if (!visible(el) || inEntry(el) || el.disabled || el.readOnly || isCombo(el)) continue;
+    const type = (el.type || "").toLowerCase();
+    if (SKIP_TYPES.includes(type) || ["radio", "checkbox", "file"].includes(type) || String(el.value || "").trim()) continue;
+    const a = answerFor(labelOf(el), el);
+    if (!a || a.kind !== "text" || !a.value || (a.long && el.tagName !== "TEXTAREA")) continue;
+    setValue(el, a.value);
+    if (!filled.includes(a.name)) filled.push(a.name);
+    mark(el, "filled");
+    touched.add(el);
   }
 
   // ---- 2. Every other question: collected with its choices, answered by Rolearch, then filled in.

@@ -16,7 +16,7 @@ import { agentPlanOpen, DEMO_MESSAGE, isDemo, limitsOn, membership, monthStart, 
 import { limitOf } from "@/lib/plans";
 import { locationFit, reason } from "@/lib/discover";
 import { fitsFor, type ListFit } from "@/lib/fit-list";
-import { extensionReady, isWorkday, serverReady } from "@/lib/cloud-hosts";
+import { extensionReady, isWorkday, serverReady, WAITING_NOTE, WORKING_NOTE } from "@/lib/cloud-hosts";
 import { accountsAllowed } from "@/lib/apply-inbox";
 import { accountFor } from "@/lib/profile";
 import { checkProfileFor, coverLetterFor, optimizeFor, saveVersionFor, type Who } from "@/lib/resume-tools";
@@ -478,9 +478,6 @@ export async function decide(db: Db, userId: string, ids: string[], to: "approve
   return error ? { ok: false as const, message: "Couldn’t save that. Try again." } : { ok: true as const };
 }
 
-/** The notes on approved jobs being prepared. The member can close the page: the background finishes what it left. */
-export const WAITING_NOTE = "Waiting to be prepared. You can close this page.";
-export const WORKING_NOTE = "Being prepared now. You can close this page.";
 export const LEASE_MS = 10 * 60_000;
 
 /** "Prepare" pressed: from here on the background also works on every approved job, so closing the page loses nothing. */

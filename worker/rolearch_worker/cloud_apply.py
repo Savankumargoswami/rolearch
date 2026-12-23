@@ -267,6 +267,26 @@ def run_fill(page, data: dict, auto: bool = False) -> dict:
     return page.evaluate("async ([d, auto]) => await window.__rolearchCloud.fill(d, { watch: false, auto })", [data, auto])
 
 
+class Writes:
+    """The page's own uploads and saves still on their way (Ashby saves every answer as it is typed). Submit is pressed
+    only once they have finished, so the employer gets the resume and every answer."""
+
+    def __init__(self, page) -> None:
+        self.page = page
+        self.open: set = set()
+        page.on("request", lambda r: self.open.add(r) if r.method not in ("GET", "HEAD", "OPTIONS") else None)
+        page.on("requestfinished", lambda r: self.open.discard(r))
+        page.on("requestfailed", lambda r: self.open.discard(r))
+
+    def settle(self, seconds: int = 30) -> None:
+        quiet = 0
+        for _ in range(seconds * 2):
+            self.page.wait_for_timeout(500)
+            quiet = 0 if self.open else quiet + 1
+            if quiet >= 3:
+                return
+
+
 def visible_captcha(page) -> bool:
     return wd._robot_check(page)
 
@@ -475,6 +495,7 @@ def do_send(browser, db, row: dict, key: str, fill_js: str) -> None:
         ctx.add_init_script(wrapper(fill_js))
         page = ctx.new_page()
         page.set_default_timeout(30_000)
+        writes = Writes(page)
         problem = open_form(page, row["form_url"] or row["apply_url"])
         if problem:
             return finish(db, row, "needs_you", "sign_in", note=problem)
@@ -483,16 +504,22 @@ def do_send(browser, db, row: dict, key: str, fill_js: str) -> None:
             raise RuntimeError(str(got.get("message", ""))[:200])
         data = got["data"]
         data["autoNext"] = False
-        r = run_fill(page, data)
-        time.sleep(2)
-        r2 = run_fill(page, data, auto=True)
+        run_fill(page, data)
+        # The resume is really uploaded now, and some forms redraw themselves after that: let the page settle and look
+        # again, up to three times. Only what the last look still finds empty or new stops the send.
+        for _ in range(3):
+            writes.settle()
+            bridge.unknown.clear()
+            r = run_fill(page, data, auto=True)
+            writes.settle()
+            state = page_state(page)
+            if not (bridge.unknown or r.get("left") or state["blockers"]):
+                break
         if bridge.unknown:
             return finish(db, row, "needs_you", "changed", note=f"The form changed since Rolearch filled it (new question: {bridge.unknown[0][:100]}). Open it with the browser extension to send it.")
-        time.sleep(1)
-        state = page_state(page)
         if visible_captcha(page):
             return finish(db, row, "needs_you", "captcha", note="The employer’s page asked for a robot check (CAPTCHA), which only you can do. Open it with the browser extension to send it.")
-        left = [*(r.get("left") or []), *(r2.get("left") or [])]
+        left = r.get("left") or []
         if state["blockers"] or not state["final"] or left:
             why = "; ".join(state["blockers"]) or ("the Submit button wasn’t there" if not state["final"] else f"{len(left)} questions were left empty")
             return finish(db, row, "needs_you", "fields", note=f"Not sent: {why}. Open it with the browser extension to send it."[:600])
