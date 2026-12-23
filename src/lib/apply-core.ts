@@ -18,9 +18,10 @@ const URL_OK = /^(https?:\/\/)?[^\s/$.?#].[^\s]*$/i;
 /**
  * Applies with the member's Rolearch profile and the job's application form (contact details, cover letter,
  * standard and custom questions): snapshots what was sent, scores the match the same way the job page does, and
- * files the application in the company's pipeline and the member's tracker.
+ * files the application in the company's pipeline and the member's tracker. `server`: in the background with the service
+ * client, for a member who allowed it (db/078).
  */
-export async function applyAs(db: Db, viewer: AccountProfile, jobId: string, input: ApplicationInput): Promise<ApplyResult> {
+export async function applyAs(db: Db, viewer: AccountProfile, jobId: string, input: ApplicationInput, server = false): Promise<ApplyResult> {
   if (viewer.accountType === "company") return { ok: false, message: t("apply.errCompany") };
   const p = viewer.profile;
   if (!p.full_name.trim() || p.resume.experience.length + p.resume.skills.length + p.resume.education.length === 0) {
@@ -74,8 +75,8 @@ export async function applyAs(db: Db, viewer: AccountProfile, jobId: string, inp
   const match = matchProfile(target, p, req);
   const ats = scoreAts(target, p, { email: viewer.email, phone: contact.phone });
 
-  const { error } = await db.rpc("apply_to_job", {
-    p_secret: process.env.POST_REVIEW_SECRET,
+  const { error } = await db.rpc(server ? "apply_to_job_for" : "apply_to_job", {
+    ...(server ? { p_user: viewer.id } : { p_secret: process.env.POST_REVIEW_SECRET }),
     p_job: jobId,
     p_answers: filled,
     p_note: coverLetter.slice(0, 2000),

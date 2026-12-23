@@ -12,11 +12,12 @@ import { t } from "@/i18n";
 import type { JobLite } from "@/data/types";
 import { readForm, STD_FIELDS, type ApplicationInput } from "@/lib/application-form";
 import { applyAs } from "@/lib/apply-core";
-import { agentPlanOpen, limitsOn, membership, monthStart, nextReset } from "@/lib/billing";
+import { agentPlanOpen, DEMO_MESSAGE, isDemo, limitsOn, membership, monthStart, nextReset } from "@/lib/billing";
 import { limitOf } from "@/lib/plans";
 import { locationFit, reason } from "@/lib/discover";
 import { fitsFor, type ListFit } from "@/lib/fit-list";
-import { cloudReady, extensionReady, isWorkday } from "@/lib/cloud-hosts";
+import { extensionReady, isWorkday, serverReady } from "@/lib/cloud-hosts";
+import { accountsAllowed } from "@/lib/apply-inbox";
 import { accountFor } from "@/lib/profile";
 import { checkProfileFor, coverLetterFor, optimizeFor, saveVersionFor, type Who } from "@/lib/resume-tools";
 import { afterApplied } from "@/lib/agent-followups";
@@ -477,6 +478,16 @@ export async function decide(db: Db, userId: string, ids: string[], to: "approve
   return error ? { ok: false as const, message: "Couldn’t save that. Try again." } : { ok: true as const };
 }
 
+/** The notes on approved jobs being prepared. The member can close the page: the background finishes what it left. */
+export const WAITING_NOTE = "Waiting to be prepared. You can close this page.";
+export const WORKING_NOTE = "Being prepared now. You can close this page.";
+export const LEASE_MS = 10 * 60_000;
+
+/** "Prepare" pressed: from here on the background also works on every approved job, so closing the page loses nothing. */
+export async function startPreparing(db: Db, userId: string) {
+  await db.from("agent_picks").update({ note: WAITING_NOTE }).eq("user_id", userId).eq("status", "approved").neq("note", WORKING_NOTE);
+}
+
 async function setPick(db: Db, userId: string, id: string, patch: Partial<PickRow>) {
   await db.from("agent_picks").update({ ...patch, updated_at: new Date().toISOString() }).eq("user_id", userId).eq("id", id);
 }
@@ -491,23 +502,40 @@ export async function preparePick(who: Who, pickId: string): Promise<{ ok: true;
   if (!data) return { ok: false, message: "That job isn’t in Auto Apply’s list." };
   const pick = toPick(data as PickRow);
   if (pick.status !== "approved") return { ok: true, pick };
+  if (!who.server) {
+    // The open page and the background never prepare the same job: whoever marks it first does it.
+    const { data: mine } = await who.db
+      .from("agent_picks")
+      .update({ note: WORKING_NOTE, updated_at: new Date().toISOString() })
+      .eq("user_id", who.id)
+      .eq("id", pickId)
+      .eq("status", "approved")
+      .or(`note.neq."${WORKING_NOTE}",updated_at.lt.${new Date(Date.now() - LEASE_MS).toISOString()}`)
+      .select("id");
+    if (!mine?.length) return reload(who.db, who.id, pickId);
+  }
+  // A limit: not being worked on any more, still approved, tried again later.
+  const stop = async (message: string) => {
+    await who.db.from("agent_picks").update({ note: clip(message, 600) }).eq("user_id", who.id).eq("id", pickId).eq("status", "approved");
+    return { ok: false as const, message, limit: true };
+  };
   const agent = await loadAgent(who.db, who.id);
   if (!agent) return { ok: false, message: "Set up Auto Apply first." };
   const left = await agentMonthLeft(who.db, who.id);
-  if (!left.ok) return { ok: false, message: left.message, limit: true };
+  if (!left.ok) return stop(left.message);
 
   // The resume, tailored to this job, and a cover letter. A limit (plan or hourly) leaves the job approved to try
   // again later. Anything else (often a posting too short to tailor against) isn't fatal: the agent carries on with
   // the member's profile resume and says why.
   const read = await checkProfileFor(who, pick.jobId, agent.phone);
-  if (!read.ok && isLimit(read.message)) return { ok: false, message: read.message, limit: true };
+  if (!read.ok && isLimit(read.message)) return stop(read.message);
   let problem = read.ok ? "" : read.message;
   let tailoredOk = false;
   let done: Partial<PickRow> = {};
   let coverLetter = "";
   if (read.ok) {
     const tailored = await optimizeFor(who, pick.jobId, read.resume, read.contact, [], null, "deep");
-    if (!tailored.ok && isLimit(tailored.message)) return { ok: false, message: tailored.message, limit: true };
+    if (!tailored.ok && isLimit(tailored.message)) return stop(tailored.message);
     const doc = tailored.ok ? tailored.resume : read.resume;
     if (tailored.ok) {
       const saved = await saveVersionFor(who, pick.jobId, { title: pick.title, company: pick.company }, doc, { accepted: tailored.changes.length, kept: 0 });
@@ -515,7 +543,7 @@ export async function preparePick(who: Who, pickId: string): Promise<{ ok: true;
       tailoredOk = true;
     } else problem = tailored.message;
     const letter = await coverLetterFor(who, pick.jobId, doc, read.contact, "pdf");
-    if (!letter.ok && isLimit(letter.message)) return { ok: false, message: letter.message, limit: true };
+    if (!letter.ok && isLimit(letter.message)) return stop(letter.message);
     if (letter.ok) coverLetter = clip(letter.text, 8000);
     else problem ||= letter.message;
   }
@@ -529,7 +557,9 @@ export async function preparePick(who: Who, pickId: string): Promise<{ ok: true;
     const where = full?.applyUrl || full?.jobUrl || pick.applyUrl;
     const lead = !problem ? "Resume and cover letter ready." : tailoredOk ? "Tailored resume ready; no cover letter this time." : "Use your profile resume for this one.";
     const url = clip(where, 1000);
-    const where2 = cloudReady(url) ? "" : isWorkday(url) ? " Open it on your computer, signed in to their Workday, and send it with the Rolearch extension." : extensionReady(url) ? " Open it on your computer and send it with the Rolearch extension (sign in there if the site asks)." : " Apply on the employer’s site.";
+    const demo = await isDemo(who.id, who.db);
+    const accounts = await accountsAllowed(who.db, who.id).catch(() => false);
+    const where2 = demo ? ` ${DEMO_MESSAGE}` : serverReady(url, accounts) ? " Rolearch fills in the employer’s form next." : serverReady(url, true) ? " This employer’s site needs an account. Allow employer accounts on this page and Auto Apply can go on by itself, or send it yourself with the Rolearch extension." : isWorkday(url) ? " Open it on your computer, signed in to their Workday, and send it with the Rolearch extension." : extensionReady(url) ? " Open it on your computer and send it with the Rolearch extension (sign in there if the site asks)." : " Apply on the employer’s site.";
     await setPick(who.db, who.id, pick.id, { ...done, apply_url: clip(where, 1000), status: "ready", note: clip(lead + where2 + caveat, 600) });
     await trackJobAs(who.db, who.id, pick.jobId, "ready");
     return reload(who.db, who.id, pick.id);
@@ -538,6 +568,10 @@ export async function preparePick(who: Who, pickId: string): Promise<{ ok: true;
   // Posted on Rolearch: submit in the member's name, only with their consent and answers they gave.
   if (!agent.consentAt) {
     await setPick(who.db, who.id, pick.id, { ...done, status: "needs_you", note: "Turn on “Send applications to jobs posted on Rolearch for me” in Auto Apply’s details, or apply yourself." });
+    return reload(who.db, who.id, pick.id);
+  }
+  if (await isDemo(who.id, who.db)) {
+    await setPick(who.db, who.id, pick.id, { ...done, status: "needs_you", note: DEMO_MESSAGE });
     return reload(who.db, who.id, pick.id);
   }
   const { data: job } = await who.db.from("jobs").select("questions").eq("id", pick.jobId).maybeSingle();
@@ -568,7 +602,7 @@ export async function preparePick(who: Who, pickId: string): Promise<{ ok: true;
     await setPick(who.db, who.id, pick.id, { ...done, status: "needs_you", note: clip(`The employer asks: ${missing.slice(0, 3).join("; ")}. Open the application to answer and send it.`, 600) });
     return reload(who.db, who.id, pick.id);
   }
-  const sent = await applyAs(who.db, account, pick.jobId, input);
+  const sent = await applyAs(who.db, account, pick.jobId, input, who.server);
   await setPick(
     who.db,
     who.id,

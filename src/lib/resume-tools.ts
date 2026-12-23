@@ -56,7 +56,13 @@ export type OptimizedResult =
 export type FileResult = { ok: true; filename: string; base64: string; type: string } | { ok: false; message: string };
 
 /** The signed-in member and a database client that acts as them. */
-export type Who = { id: string; email: string; db: Awaited<ReturnType<typeof createClient>> };
+export type Who = {
+  id: string;
+  email: string;
+  db: Awaited<ReturnType<typeof createClient>>;
+  /** Working for the member in the background: `db` is the service client and nobody is signed in. */
+  server?: boolean;
+};
 
 /** The member signed in on the website (cookies), or null. */
 export async function websiteWho(): Promise<Who | null> {
@@ -175,7 +181,7 @@ export async function checkProfileFor(who: Who, target: AtsTarget, phone: string
   const account = await accountFor(who.db, who.id, who.email);
   const resume = fromProfile(account.profile);
   if (resume.resume.experience.length + resume.resume.skills.length === 0) return { ok: false, message: t("ats.errEmptyProfile") };
-  const gate = await countPlanUse(checker.id, "ats", who.db);
+  const gate = await countPlanUse(checker.id, "ats", who.db, who.server);
   if (!gate.ok) return gate;
   const contact = sanitizeContact({ email: account.email, phone });
   const report = scoreAts(found.job, resume, contact);
@@ -196,7 +202,7 @@ export async function checkUploadFor(who: Who, target: AtsTarget, upload: Upload
   const bytes = upload.bytes;
   if (!looksLikeDocument(bytes, kind)) return { ok: false, message: t("profile.errUnreadable") };
   if (!(await allow(reader.id, "read", who.db))) return { ok: false, message: t("ats.errLimit") };
-  const gate = await countPlanUse(reader.id, "ats", who.db);
+  const gate = await countPlanUse(reader.id, "ats", who.db, who.server);
   if (!gate.ok) return gate;
   const [found, read, facts] = await Promise.all([jobFor(target), readResume({ bytes, kind }), kind === "docx" ? docxFacts(bytes) : Promise.resolve(null)]);
   if ("error" in found) return { ok: false, message: found.error };
@@ -228,7 +234,7 @@ export async function optimizeFor(
 ): Promise<OptimizedResult> {
   const tailorer = who;
   if (!(await allow(tailorer.id, "tailor", who.db))) return { ok: false, message: t("ats.errLimit") };
-  const gate = await countPlanUse(tailorer.id, "tailor", who.db);
+  const gate = await countPlanUse(tailorer.id, "tailor", who.db, who.server);
   if (!gate.ok) return gate;
   const started = Date.now();
   const parsed = fitted(resume);
@@ -313,7 +319,7 @@ export async function downloadResumeFor(resume: AtsDoc, contact: Contact, compan
 export async function coverLetterFor(who: Who, target: AtsTarget, resume: AtsDoc, contact: Contact, format: "docx" | "pdf"): Promise<FileResult & { text?: string }> {
   const writer = who;
   if (!(await allow(writer.id, "letter", who.db))) return { ok: false, message: t("ats.errLimit") };
-  const gate = await countPlanUse(writer.id, "letter", who.db);
+  const gate = await countPlanUse(writer.id, "letter", who.db, who.server);
   if (!gate.ok) return gate;
   const parsed = fitted(resume);
   if (!parsed) return { ok: false, message: t("profile.errInvalid") };

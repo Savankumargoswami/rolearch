@@ -13,7 +13,7 @@
 // Workday and other employers' sites; what it can't finish there comes back to them.
 import "server-only";
 import { getJob } from "@/data/db";
-import { agentAllowed, agentMonth, loadAgent, preparePick, runAgent, type AgentProfile, type Tier } from "@/lib/agent";
+import { agentAllowed, agentMonth, LEASE_MS, loadAgent, preparePick, runAgent, WAITING_NOTE, WORKING_NOTE, type AgentProfile, type Pick, type Tier } from "@/lib/agent";
 import { accountsAllowed } from "@/lib/apply-inbox";
 import { queueCloud } from "@/lib/cloud-apply";
 import { extensionReady, serverReady } from "@/lib/cloud-hosts";
@@ -25,10 +25,9 @@ const HOUR = 3600_000;
 const FRESH_DAYS = 10;
 /** How many jobs are prepared at once (each is a few AI calls, about a minute). */
 const LANES = 4;
-/** A job being prepared is left alone by other runs for this long. */
-const LEASE_MS = 10 * 60_000;
 
-type Member = { id: string; email: string; agent: AgentProfile; accounts: boolean };
+/** `pilot`: Auto Apply picks for them. Otherwise only the jobs they approved and pressed Prepare on are worked on. */
+type Member = { id: string; email: string; agent: AgentProfile; accounts: boolean; pilot: boolean };
 export type TickReport = { members: number; searched: number; picked: number; prepared: number; queued: number; errors: string[] };
 
 /** How many new applications autopilot may start today for this member. */
@@ -103,7 +102,7 @@ async function pickFor(db: Db, m: Member): Promise<number> {
 async function lease(db: Db, userId: string, id: string): Promise<boolean> {
   const { data } = await db
     .from("agent_picks")
-    .update({ updated_at: new Date().toISOString() })
+    .update({ updated_at: new Date().toISOString(), note: WORKING_NOTE })
     .eq("user_id", userId)
     .eq("id", id)
     .eq("status", "approved")
@@ -112,38 +111,54 @@ async function lease(db: Db, userId: string, id: string): Promise<boolean> {
   return Boolean(data?.length);
 }
 
-/** Prepared jobs on forms the cloud worker can fill, not yet sent to it, go into its queue. */
-async function queueReady(db: Db, m: Member): Promise<number> {
+/** One job from the member's open page: prepared, then on to the server that fills the form, with no more clicks. */
+export async function prepareNow(who: Who, id: string): Promise<Awaited<ReturnType<typeof preparePick>>> {
+  const r = await preparePick(who, id);
+  if (!r.ok || r.pick.status !== "ready") return r;
+  const [agent, accounts] = await Promise.all([loadAgent(who.db, who.id), accountsAllowed(who.db, who.id).catch(() => false)]);
+  if (serverReady(r.pick.applyUrl, accounts)) {
+    const ap = agent?.answers.autopilot;
+    const q = await queueCloud(who.db, who.id, [r.pick.id], { auto: Boolean(ap?.on && ap.autoSend) }).catch(() => null);
+    if (q && !q.ok) return { ok: true, pick: { ...r.pick, note: q.message } satisfies Pick };
+  }
+  return r;
+}
+
+/** Prepared jobs on forms the cloud worker can fill, not yet sent to it, go into its queue. `only`: just these. */
+async function queueReady(db: Db, m: Member, only?: Set<string>): Promise<number> {
   const userId = m.id;
   const { data: ready } = await db.from("agent_picks").select("id,apply_url").eq("user_id", userId).eq("status", "ready").limit(100);
-  const can = ((ready ?? []) as { id: string; apply_url: string }[]).filter((p) => serverSends(p.apply_url, m));
+  const can = ((ready ?? []) as { id: string; apply_url: string }[]).filter((p) => serverSends(p.apply_url, m) && (!only || only.has(p.id)));
   if (!can.length) return 0;
   const { data: had } = await db.from("cloud_applies").select("pick_id").eq("user_id", userId).in("pick_id", can.map((p) => p.id));
   const known = new Set(((had ?? []) as { pick_id: string }[]).map((r) => r.pick_id));
   const todo = can.filter((p) => !known.has(p.id)).map((p) => p.id);
   if (!todo.length) return 0;
-  const r = await queueCloud(db, userId, todo, { auto: m.agent.answers.autopilot.autoSend });
+  const r = await queueCloud(db, userId, todo, { auto: m.pilot && m.agent.answers.autopilot.autoSend });
   return r.ok ? r.queued : 0;
 }
 
-/** One background pass over every member with autopilot on. `budgetMs` keeps it inside the function's time. */
+/** One background pass over every member with autopilot on, or with jobs they asked to have prepared. `budgetMs` keeps it inside the function's time. */
 export async function autopilotTick(db: Db, budgetMs: number): Promise<TickReport> {
   const start = Date.now();
   const left = () => budgetMs - (Date.now() - start);
   const report: TickReport = { members: 0, searched: 0, picked: 0, prepared: 0, queued: 0, errors: [] };
   const { data: rows } = await db.from("agent_profiles").select("user_id").eq("active", true).filter("answers->autopilot->>on", "eq", "true").limit(2000);
+  const { data: asked } = await db.from("agent_picks").select("user_id").eq("status", "approved").in("note", [WAITING_NOTE, WORKING_NOTE]).limit(5000);
+  const ids = new Set([...((rows ?? []) as { user_id: string }[]), ...((asked ?? []) as { user_id: string }[])].map((r) => String(r.user_id)));
   const members: Member[] = [];
-  for (const r of (rows ?? []) as { user_id: string }[]) {
+  for (const id of ids) {
     if (left() < 60_000) break;
-    const id = String(r.user_id);
     if (!(await agentAllowed(id, db)).ok) continue;
     const agent = await loadAgent(db, id);
-    if (!agent?.answers.autopilot.on || !agent.roles.length) continue;
+    if (!agent) continue;
+    const pilot = agent.active && agent.answers.autopilot.on && agent.roles.length > 0;
     const { data: u } = await db.auth.admin.getUserById(id);
     // Sites that need an account or save drafts: only with the member's consent to employer accounts.
     const accounts = await accountsAllowed(db, id).catch(() => false);
-    const m: Member = { id, email: u?.user?.email ?? "", agent, accounts };
+    const m: Member = { id, email: u?.user?.email ?? "", agent, accounts, pilot };
     members.push(m);
+    if (!pilot) continue; // nothing is searched or picked for them
     try {
       if (!agent.lastRunAt || Date.now() - Date.parse(agent.lastRunAt) > 20 * HOUR) {
         const r = await runAgent(db, id, m.email);
@@ -159,7 +174,9 @@ export async function autopilotTick(db: Db, budgetMs: number): Promise<TickRepor
   // Every approved job of these members (theirs or autopilot's), oldest first, taking turns between members.
   const queues = await Promise.all(
     members.map(async (m) => {
-      const { data } = await db.from("agent_picks").select("id").eq("user_id", m.id).eq("status", "approved").order("updated_at", { ascending: true }).limit(20);
+      let q = db.from("agent_picks").select("id").eq("user_id", m.id).eq("status", "approved");
+      if (!m.pilot) q = q.in("note", [WAITING_NOTE, WORKING_NOTE]);
+      const { data } = await q.order("updated_at", { ascending: true }).limit(20);
       return ((data ?? []) as { id: string }[]).map((p) => ({ m, id: p.id }));
     }),
   );
@@ -167,17 +184,20 @@ export async function autopilotTick(db: Db, budgetMs: number): Promise<TickRepor
   for (let i = 0; queues.some((q) => q[i]); i++) for (const q of queues) if (q[i]) work.push(q[i]);
 
   const limited = new Set<string>(); // members who hit a plan or hourly limit this pass
+  const made = new Set<string>();
   const lane = async () => {
     while (work.length && left() > 75_000) {
       const { m, id } = work.shift()!;
       if (limited.has(m.id) || !(await lease(db, m.id, id))) continue;
       try {
-        const r = await preparePick({ id: m.id, email: m.email, db }, id);
+        const r = await preparePick({ id: m.id, email: m.email, db, server: true }, id);
         if (!r.ok) {
+          report.errors.push(r.message); // never silent: a job that can't be prepared shows in the server's log
           if (r.limit) limited.add(m.id);
           continue;
         }
         report.prepared++;
+        made.add(id);
       } catch (e) {
         report.errors.push(e instanceof Error ? e.message : String(e));
       }
@@ -187,7 +207,7 @@ export async function autopilotTick(db: Db, budgetMs: number): Promise<TickRepor
 
   for (const m of members) {
     if (left() < 5_000) break;
-    report.queued += await queueReady(db, m).catch(() => 0);
+    report.queued += await queueReady(db, m, m.pilot ? undefined : made).catch(() => 0);
   }
   report.errors = report.errors.slice(0, 5);
   return report;

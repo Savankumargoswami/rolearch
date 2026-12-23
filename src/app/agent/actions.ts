@@ -1,7 +1,8 @@
 "use server";
 
-import { agentAllowed, cleanSetup, decide, loadAgent, markApplied, preparePick, runAgent, saveAgent, saveAutopilot, type AgentSetup, type Autopilot, type Pick } from "@/lib/agent";
+import { agentAllowed, cleanSetup, decide, loadAgent, markApplied, runAgent, saveAgent, saveAutopilot, startPreparing, type AgentSetup, type Autopilot, type Pick } from "@/lib/agent";
 import { followUp } from "@/lib/agent-followups";
+import { prepareNow } from "@/lib/autopilot";
 import { approveCloud, cancelCloud, queueCloud, saveCloudAnswers, type CloudAnswer } from "@/lib/cloud-apply";
 import { markMailRead, revealPassword, saveInboxSettings } from "@/lib/apply-inbox";
 import { disconnectExtension, newExtensionKey } from "@/lib/extension-fill";
@@ -44,12 +45,22 @@ export async function decidePicks(ids: string[], to: "approved" | "skipped" | "n
   return decide(who.db, who.id, ids.map(String), to === "approved" || to === "skipped" ? to : "new");
 }
 
+/** "Prepare" pressed: the background carries on with every approved job if the page is closed. */
+export async function startPreparingAction(): Promise<Result> {
+  const who = await websiteWho();
+  if (!who) return signedOut;
+  const allowed = await agentAllowed(who.id, who.db);
+  if (!allowed.ok) return allowed;
+  await startPreparing(who.db, who.id);
+  return { ok: true };
+}
+
 export async function prepareOne(id: string): Promise<{ ok: true; pick: Pick } | { ok: false; message: string; limit?: boolean }> {
   const who = await websiteWho();
   if (!who) return signedOut;
   const allowed = await agentAllowed(who.id, who.db);
   if (!allowed.ok) return allowed;
-  return preparePick(who, String(id));
+  return prepareNow(who, String(id));
 }
 
 export async function appliedThere(id: string): Promise<Result> {

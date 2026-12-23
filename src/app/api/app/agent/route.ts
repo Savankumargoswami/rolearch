@@ -1,8 +1,8 @@
 import type { NextRequest } from "next/server";
-import { agentAllowed, cleanSetup, decide, loadAgent, loadPicks, markApplied, preparePick, runAgent, saveAgent, saveAutopilot } from "@/lib/agent";
+import { agentAllowed, cleanSetup, decide, loadAgent, loadPicks, markApplied, runAgent, saveAgent, saveAutopilot } from "@/lib/agent";
 import { agentSummary, followUp } from "@/lib/agent-followups";
 import { appAuth, json, preflight, unauthorized } from "@/lib/app-api";
-import { pilotStatus } from "@/lib/autopilot";
+import { pilotStatus, prepareNow } from "@/lib/autopilot";
 import { approveCloud, cancelCloud, loadCloud, queueCloud, saveCloudAnswers } from "@/lib/cloud-apply";
 import { accountFor } from "@/lib/profile";
 
@@ -70,7 +70,7 @@ export async function POST(request: NextRequest) {
         return json(await decide(me.db, me.id, Array.isArray(body.ids) ? body.ids.map(String) : [], to));
       }
       case "prepare":
-        return json(await preparePick(me, String(body.id ?? "")));
+        return json(await prepareNow(me, String(body.id ?? "")));
       case "applied":
         return json(await markApplied(me.db, me.id, String(body.id ?? "")));
       case "followup":

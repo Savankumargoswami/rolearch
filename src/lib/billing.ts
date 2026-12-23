@@ -83,6 +83,13 @@ export async function membership(userId: string, client?: Db): Promise<Membershi
   }
 }
 
+/** The app stores' review accounts: made-up people. Auto Apply prepares for them but never contacts an employer. */
+const DEMO_SUBSCRIPTIONS = new Set(["manual_apple_review", "manual_google_review"]);
+export const DEMO_MESSAGE = "This is a demo account, so nothing is sent to a real employer.";
+export async function isDemo(userId: string, client?: Db): Promise<boolean> {
+  return DEMO_SUBSCRIPTIONS.has((await membership(userId, client)).subscriptionId ?? "");
+}
+
 /** Where this month's count starts: the paid plan's billing month, or the calendar month (UTC) on Free. */
 export function monthStart(m: Membership, now = new Date()): Date {
   if (m.plan !== "free" && m.periodStart) return new Date(m.periodStart);
@@ -124,7 +131,7 @@ function blocked(m: Membership, key: Metered, limit: number): Gate {
 }
 
 /** Counts one use of a monthly-limited feature if the member's plan allows it. Fails open if the database can't say. */
-export async function countPlanUse(userId: string, key: "ats" | "tailor" | "letter", client?: Db): Promise<Gate> {
+export async function countPlanUse(userId: string, key: "ats" | "tailor" | "letter", client?: Db, server = false): Promise<Gate> {
   if (!limitsOn()) return { ok: true };
   const m = await membership(userId, client);
   const limit = limitOf(m.plan, key);
@@ -132,6 +139,14 @@ export async function countPlanUse(userId: string, key: "ats" | "tailor" | "lett
   try {
     // client: the member's own database client when the call comes from the phone app (no website cookies).
     const db = client ?? (await createClient());
+    // server: Auto Apply working in the background with the service key. use_plan only counts for a signed-in member
+    // (it refuses everyone else, which reads as "limit reached"), so the same count is kept here.
+    if (server) {
+      const { count, error } = await db.from("plan_usage").select("at", { count: "exact", head: true }).eq("user_id", userId).eq("kind", key).gte("at", monthStart(m).toISOString());
+      if (!error && Number.isFinite(limit) && (count ?? 0) >= limit) return blocked(m, key, limit);
+      await db.from("plan_usage").insert({ user_id: userId, kind: key });
+      return { ok: true };
+    }
     const { data, error } = await db.rpc("use_plan", { p_kind: key, p_limit: Number.isFinite(limit) ? limit : null, p_since: monthStart(m).toISOString() });
     if (error) return { ok: true };
     return data === false ? blocked(m, key, limit) : { ok: true };

@@ -8,12 +8,12 @@ import type { AgentSummary, DueFollowUp } from "@/lib/agent-followups";
 import type { Inbox } from "@/lib/apply-inbox";
 import type { CloudApply } from "@/lib/cloud-apply";
 import { CHROME_EXTENSION_URL } from "@/components/add-to-chrome";
-import { extensionReady, isWorkday } from "@/lib/cloud-hosts";
+import { extensionReady, isWorkday, serverReady } from "@/lib/cloud-hosts";
 import type { PilotStatus } from "@/lib/autopilot";
 import { CloudPanel } from "./cloud-view";
 import { InboxPanel } from "./inbox-view";
 import { PilotPanel } from "./pilot-view";
-import { appliedThere, connectExtension, decidePicks, disconnectExtensionAction, followUpAction, prepareOne, runNow, saveSetup } from "./actions";
+import { appliedThere, connectExtension, decidePicks, disconnectExtensionAction, followUpAction, prepareOne, runNow, saveInboxAction, saveSetup, startPreparingAction } from "./actions";
 
 const TIERS: { id: Tier; label: string; lead: string; tone: string }[] = [
   { id: "strong", label: "Strong match", lead: "Your experience shows most of what these ask for.", tone: "text-[#1f7a4d]" },
@@ -98,16 +98,23 @@ export function AgentView({ initialAgent, initialPicks, initialSummary, initialC
     setMsg(null);
     const queue = [...approved];
     setProgress({ done: 0, total: queue.length });
+    const started = await startPreparingAction();
+    if (!started.ok) {
+      setMsg({ ok: false, text: started.message });
+      setProgress(null);
+      return setBusy("");
+    }
     for (let i = 0; i < queue.length; i++) {
       const r = await prepareOne(queue[i].id);
       if (r.ok) setPicks((ps) => ps.map((p) => (p.id === r.pick.id ? r.pick : p)));
       else if (r.limit) {
-        setMsg({ ok: false, text: `${r.message} The rest stay approved; come back and press the button again.` });
+        setMsg({ ok: false, text: `${r.message} The rest stay approved, and Auto Apply tries them again by itself.` });
         break;
       } else setMsg({ ok: false, text: r.message });
       setProgress({ done: i + 1, total: queue.length });
     }
     setProgress(null);
+    await refresh(); // the forms now being filled
     setBusy("");
   };
 
@@ -188,12 +195,12 @@ export function AgentView({ initialAgent, initialPicks, initialSummary, initialC
               {approved.length} approved {approved.length === 1 ? "job" : "jobs"}
             </p>
             <p className="text-sm text-muted">
-              {progress ? `Working on ${progress.done + 1} of ${progress.total}… about 30 seconds each.` : "Auto Apply tailors your resume and writes a cover letter for each, then sends the ones posted on Rolearch."}
+              {progress ? `Working on ${progress.done + 1} of ${progress.total}… about 30 seconds each. You can close this page: Auto Apply finishes them on Rolearch’s server.` : "Auto Apply tailors your resume and writes a cover letter for each, sends the ones posted on Rolearch, and fills in the employer’s form where it can."}
             </p>
           </div>
           <button type="button" onClick={go} disabled={busy !== ""} className={`${primary} bg-signal text-ink hover:bg-[#ebb877]`}>
             {busy === "prepare" ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <Send aria-hidden="true" className="size-4" />}
-            Prepare and send
+            Prepare them
           </button>
         </section>
       ) : null}
@@ -260,7 +267,9 @@ export function AgentView({ initialAgent, initialPicks, initialSummary, initialC
 
       <CloudPanel picks={picks} cloud={cloud} accounts={Boolean(inbox?.accounts)} onRefresh={refresh} />
 
-      <Results picks={picks.filter((p) => DONE.includes(p.status))} onApplied={async (id) => {
+      {agent && inbox && !inbox.accounts ? <NeedAccounts picks={picks} onAllowed={refresh} /> : null}
+
+      <Results busyIds={new Set(cloud.filter((c) => c.status !== "needs_you" && c.status !== "failed" && c.status !== "cancelled").map((c) => c.pickId))} picks={picks.filter((p) => DONE.includes(p.status))} onApplied={async (id) => {
         const r = await appliedThere(id);
         if (r.ok) {
           setPicks((ps) => ps.map((p) => (p.id === id ? { ...p, status: "submitted", note: "You applied on the employer’s site." } : p)));
@@ -386,9 +395,45 @@ function FollowUpItem({ item, onChange }: { item: DueFollowUp; onChange: () => P
   );
 }
 
-function Results({ picks, onApplied }: { picks: Pick[]; onApplied: (id: string) => void }) {
+/** Prepared jobs stop at employers' sign-in pages until the member lets Auto Apply make accounts there: ask, plainly. */
+function NeedAccounts({ picks, onAllowed }: { picks: Pick[]; onAllowed: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const n = picks.filter((p) => p.status === "ready" && !serverReady(p.applyUrl, false) && serverReady(p.applyUrl, true)).length;
+  if (!n) return null;
+  const allow = async () => {
+    setBusy(true);
+    setError("");
+    const r = await saveInboxAction({ useForApplications: true, accounts: true });
+    if (r.ok) await onAllowed();
+    else setError(r.message);
+    setBusy(false);
+  };
+  return (
+    <section aria-labelledby="need-h" className="rounded-2xl border border-signal/60 bg-signal/10 p-5">
+      <h2 id="need-h" className="font-semibold text-balance">
+        {n === 1 ? "1 application is" : `${n} applications are`} not sent: the employer’s site needs an account
+      </h2>
+      <p className="mt-1 max-w-[70ch] text-sm text-muted text-pretty">
+        If you allow it, Auto Apply makes an account on each employer’s site with your Apply Inbox address and a strong password, accepts the site’s account terms for you, reads the codes sent to that address, and fills in the application. You can see every account and password on this page and
+        turn this off at any time. If a site asks for a robot check or turns Rolearch away, that application comes back to you.
+      </p>
+      <button type="button" onClick={allow} disabled={busy} className={`${primary} mt-3`}>
+        {busy ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <Check aria-hidden="true" className="size-4" />}
+        Allow employer accounts
+      </button>
+      {error ? (
+        <p role="alert" className="mt-2 text-sm font-medium text-[#b42318]">
+          {error}
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+function Results({ picks, busyIds, onApplied }: { picks: Pick[]; busyIds: Set<string>; onApplied: (id: string) => void }) {
   if (!picks.length) return null;
-  const label: Record<string, string> = { ready: "Ready: apply on their site", submitted: "Sent", needs_you: "Needs you", failed: "Didn’t work" };
+  const label: Record<string, string> = { ready: "Not sent yet: apply on their site", submitted: "Sent", needs_you: "Needs you", failed: "Didn’t work" };
   const tone: Record<string, string> = { ready: "text-signal-ink", submitted: "text-[#1f7a4d]", needs_you: "text-[#2c5585]", failed: "text-[#b42318]" };
   return (
     <section id="results" aria-labelledby="done-h" className="scroll-mt-24">
@@ -402,7 +447,7 @@ function Results({ picks, onApplied }: { picks: Pick[]; onApplied: (id: string) 
               <Link href={`/jobs/${encodeURIComponent(p.jobId)}`} className="font-semibold hover:underline">
                 {p.title} <span className="font-normal text-muted">· {p.company}</span>
               </Link>
-              <span className={`text-sm font-semibold ${tone[p.status]}`}>{p.status === "ready" && extensionReady(p.applyUrl) ? "Ready: send with the extension" : label[p.status]}</span>
+              <span className={`text-sm font-semibold ${tone[p.status]}`}>{p.status !== "ready" ? label[p.status] : busyIds.has(p.id) ? "With Rolearch’s server" : extensionReady(p.applyUrl) ? "Not sent yet: send with the extension" : label.ready}</span>
             </div>
             {p.note ? <p className="mt-1 text-sm text-muted">{p.note}</p> : null}
             {p.afterScore !== null ? (

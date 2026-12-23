@@ -2,6 +2,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { learnAnswer, loadPicks, markApplied } from "@/lib/agent";
 import { accountsAllowed } from "@/lib/apply-inbox";
+import { DEMO_MESSAGE, isDemo } from "@/lib/billing";
 import { cloudReady, serverReady } from "@/lib/cloud-hosts";
 import { service } from "@/lib/extension-fill";
 import type { Who } from "@/lib/resume-tools";
@@ -134,6 +135,7 @@ export async function queueCloud(db: Db, userId: string, pickIds: string[], opts
   if (!svc) return { ok: false, message: "Filling in the cloud isn’t available right now." };
   const ids = [...new Set(pickIds.map(String))].slice(0, CLOUD_DAY);
   if (!ids.length) return { ok: false, message: "Choose the applications to fill." };
+  if (await isDemo(userId, svc)) return { ok: false, message: DEMO_MESSAGE };
   const accounts = await accountsAllowed(db, userId);
   const picks = (await loadPicks(db, userId)).filter((p) => ids.includes(p.id) && p.status === "ready" && serverReady(p.applyUrl, accounts));
   if (!picks.length) return { ok: false, message: "Those applications can’t be filled in the cloud. Use the browser extension for them." };
