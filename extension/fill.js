@@ -203,6 +203,17 @@ function rolearchCaptcha() {
   });
 }
 
+var US_STATES = { AL: "alabama", AK: "alaska", AZ: "arizona", AR: "arkansas", CA: "california", CO: "colorado", CT: "connecticut", DE: "delaware", DC: "district of columbia", FL: "florida", GA: "georgia", HI: "hawaii", ID: "idaho", IL: "illinois", IN: "indiana", IA: "iowa", KS: "kansas", KY: "kentucky", LA: "louisiana", ME: "maine", MD: "maryland", MA: "massachusetts", MI: "michigan", MN: "minnesota", MS: "mississippi", MO: "missouri", MT: "montana", NE: "nebraska", NV: "nevada", NH: "new hampshire", NJ: "new jersey", NM: "new mexico", NY: "new york", NC: "north carolina", ND: "north dakota", OH: "ohio", OK: "oklahoma", OR: "oregon", PA: "pennsylvania", RI: "rhode island", SC: "south carolina", SD: "south dakota", TN: "tennessee", TX: "texas", UT: "utah", VT: "vermont", VA: "virginia", WA: "washington", WV: "west virginia", WI: "wisconsin", WY: "wyoming" };
+
+// The choice made in a searchable drop-down (react-select, Workday). Its text box stays empty after choosing: the choice is
+// shown beside it, inside the drop-down's own frame ("control").
+function rolearchChosen(el) {
+  const shown = "[class*=single-value], [class*=singleValue], [class*=multi-value], [class*=multiValue], [data-automation-id=selectedItem]";
+  const control = el.closest("[class*=select__control], [class*=Select__control], [class*=Select-control]");
+  const box = control || el.closest("[class*=select], [class*=Select], [data-automation-id]") || el.parentElement;
+  return Boolean(box && box.querySelector(shown));
+}
+
 // What still stops the application from going: an empty required question, a CAPTCHA, a sign-in box, an error.
 function rolearchBlockers() {
   const out = [];
@@ -215,6 +226,8 @@ function rolearchBlockers() {
     if (["hidden", "submit", "button", "image", "reset", "search", "password"].includes(type)) continue;
     if (!(el.required || el.getAttribute("aria-required") === "true")) continue;
     const blank = type === "radio" || type === "checkbox" ? !(el.name ? document.querySelector(`input[name="${CSS.escape(el.name)}"]:checked`) : el.checked) : type === "file" ? !(el.files && el.files.length) && !el.closest("[class*=file i], [class*=upload i]")?.querySelector("[class*=name i], a") : !String(el.value || "").trim();
+    // A drop-down with a choice made isn't empty, and the unseen box behind an unanswered one isn't a second question.
+    if (el.getAttribute("role") === "combobox" ? rolearchChosen(el) : el.getAttribute("aria-hidden") === "true" && el.tabIndex === -1) continue;
     if (blank) empty.push(el);
   }
   if (empty.length) {
@@ -830,11 +843,13 @@ async function rolearchFillOnce(data, opts) {
     questions.push({ id, label, kind, options: options.map((o) => clean(o)).filter(Boolean).slice(0, 80), required });
     apply.set(id, { fn, els, key: k, label });
   };
+  // The unseen box some drop-downs (react-select, Greenhouse) keep behind them to say "required": not a question.
+  const helper = (el) => el.tagName === "INPUT" && el.getAttribute("aria-hidden") === "true" && el.tabIndex === -1;
   const requiredOf = (el) => el.required || el.getAttribute("aria-required") === "true" || /\*|required/i.test(el.labels?.[0]?.textContent || "");
 
   // Text boxes, text areas, number and date boxes, and ordinary drop-downs.
   for (const el of document.querySelectorAll("input, textarea, select")) {
-    if (touched.has(el) || !visible(el) || el.disabled || el.readOnly || isCombo(el)) continue;
+    if (touched.has(el) || !visible(el) || el.disabled || el.readOnly || isCombo(el) || helper(el)) continue;
     const type = (el.type || "text").toLowerCase();
     if (SKIP_TYPES.includes(type) || ["radio", "checkbox", "file", "email", "tel"].includes(type)) continue;
     if (el.tagName === "SELECT" ? !emptySelect(el) : String(el.value || "").trim()) continue;
@@ -981,15 +996,20 @@ async function rolearchFillOnce(data, opts) {
     const list = (id && document.getElementById(id)) || [...document.querySelectorAll("[role=listbox]")].filter(visible).pop();
     return [...(list || document).querySelectorAll("[role=option]")].filter(visible);
   }
+  // The choices already showing after typing (pressing the box again would close them); null if none are.
+  const shownOptions = (el) => {
+    const id = el.getAttribute("aria-controls") || el.getAttribute("aria-owns");
+    const list = el.getAttribute("aria-expanded") === "true" && id && document.getElementById(id);
+    const opts = list ? [...list.querySelectorAll("[role=option]")].filter(visible) : [];
+    return opts.length ? opts : null;
+  };
   async function closeList(el) {
     key(el, "Escape");
     await sleep(150);
   }
   const comboEmpty = (el) => {
     if (el.tagName === "INPUT") {
-      const box = el.closest("[class*=select], [class*=Select], [data-automation-id]") || el.parentElement;
-      const chosen = box && box.querySelector("[class*=single-value], [class*=singleValue], [class*=multi-value], [data-automation-id=selectedItem]");
-      return !String(el.value || "").trim() && !chosen;
+      return !String(el.value || "").trim() && !rolearchChosen(el);
     }
     return /^(select|choose|please|--|—|$)/i.test(clean(el.textContent));
   };
@@ -1006,33 +1026,74 @@ async function rolearchFillOnce(data, opts) {
     await closeList(el);
     const required = el.getAttribute("aria-required") === "true" || /\*|required/i.test(box?.querySelector("label, legend")?.textContent || "");
     const choose = async (text, typed) => {
-      if (el.tagName === "INPUT" && typed) {
-        setValue(el, typed.slice(0, 40));
-        await sleep(900);
-      }
-      const opts = await openList(el);
+      // "Austin, TX": place boxes often know only "Austin, Texas, United States", so look for the city too, and take a
+      // result only in the right state.
+      const place = typed.match(/^([^,]+),\s*([A-Z]{2})\b/);
+      const state = place && US_STATES[place[2]];
+      const inState = (t) => !state || t.includes(state) || new RegExp(`,\\s*${place[2].toLowerCase()}\\b`).test(t);
       // After typing, take a result only if it really matches what was typed (shares a word with it). Otherwise clear
       // the box and leave the question to the member: a wrong pick, or "No items", shows an error on the page.
       const words = (v) => clean(v).toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2);
-      const near = (x) => {
-        const t = clean(x.textContent).toLowerCase();
-        return t.includes(typed.toLowerCase()) || words(typed).some((w) => words(t).includes(w));
-      };
-      const o = opts.find((x) => same(x.textContent, text)) || (typed ? opts.find((x) => clean(x.textContent).toLowerCase().includes(typed.toLowerCase())) || opts.find(near) : null);
-      if (!o) {
+      for (const look of typed ? (state ? [typed, place[1].trim()] : [typed]) : [""]) {
+        if (el.tagName === "INPUT" && look) {
+          setValue(el, look.slice(0, 40));
+          await sleep(900);
+        }
+        const opts = ((look && shownOptions(el)) || (await openList(el))).filter((x) => !look || inState(clean(x.textContent).toLowerCase()));
+        const has = (x) => clean(x.textContent).toLowerCase();
+        const o =
+          opts.find((x) => same(x.textContent, text)) ||
+          (look ? opts.find((x) => has(x).startsWith(look.toLowerCase())) || opts.find((x) => has(x).includes(look.toLowerCase())) || opts.find((x) => words(look).some((w) => words(has(x)).includes(w))) : null);
+        if (o) {
+          o.scrollIntoView({ block: "nearest" });
+          press(o);
+          await sleep(250);
+          return true;
+        }
         await closeList(el);
-        if (typed) setValue(el, "");
-        return false;
+        if (look) setValue(el, "");
       }
-      o.scrollIntoView({ block: "nearest" });
-      press(o);
-      await sleep(250);
-      return true;
+      return false;
     };
     if (options.length) add(label, "choice", options, required, (a) => choose(a.value, ""), [el]);
     // Choices that only show after typing (places, schools): Rolearch gives the text, the best match is picked.
     else if (el.tagName === "INPUT") add(label, "text", [], required, (a) => (a.value ? choose(a.value, a.value) : false), [el]);
   }
+
+  // ---- "Tick 'I confirm this is true' boxes" (only if the member turned it on): boxes saying the answers are true.
+  if (data.certify === true) {
+    const CERTIFY = /\b(certify|attest|affirm|declare|confirm|acknowledge)\b[\s\S]{0,200}\b(true|accurate|correct|complete|truthful)\b/i;
+    const NOT_THESE = /terms|privacy|marketing|newsletter|text messages?|\bsms\b|contact me|email me|background check|drug (test|screen)|credit check|signature|sign\b|arbitration|data (processing|retention)|store my|future (jobs|opportunities)/i;
+    for (const el of document.querySelectorAll("input[type=checkbox]")) {
+      if (!visible(el) || el.checked || el.disabled || touched.has(el)) continue;
+      const own = clean(el.labels?.[0]?.textContent || el.closest("label")?.textContent || el.getAttribute("aria-label") || "");
+      if (!own || own.length > 600 || !CERTIFY.test(own) || NOT_THESE.test(own)) continue;
+      el.click();
+      if (!el.checked) continue;
+      touched.add(el);
+      mark(el, "filled");
+      filled.push(`Confirmed: ${own.length > 50 ? `${own.slice(0, 47)}…` : own}`);
+    }
+  }
+
+  // Required agreement boxes ("I consent to…"): on Rolearch's server the member can't tick them here, so they are asked
+  // on /agent with the box's full text (kind "agree") and ticked only if the member ticked it there. Never by Rolearch.
+  if (data.askAgree === true)
+    for (const el of document.querySelectorAll("input[type=checkbox]")) {
+      if (!(visible(el) || visible(el.closest("label") || el)) || touched.has(el) || el.checked || el.disabled || !requiredOf(el)) continue;
+      const g = el.closest("fieldset, [role=group]") || (el.name ? `n:${el.name}` : null);
+      if (g && (boxes.get(g) || []).length > 1) continue;
+      const own = clean(el.labels?.[0]?.textContent || el.closest("label")?.textContent || el.getAttribute("aria-label") || questionOf(el)).slice(0, 1500);
+      if (own.length < 2 || done.has(`agree:${own}`)) continue;
+      const id = `q${++n}`;
+      questions.push({ id, label: own, kind: "agree", options: [], required: true });
+      const tick = (a) => {
+        if (a.value !== "yes") return false;
+        if (!el.checked) el.click();
+        return el.checked;
+      };
+      apply.set(id, { fn: tick, els: [el], key: `agree:${own}`, label: own });
+    }
 
   // Ask Rolearch, then fill in what came back.
   let answered = 0;
@@ -1065,22 +1126,6 @@ async function rolearchFillOnce(data, opts) {
         touched.add(e);
       }
       await sleep(60);
-    }
-  }
-
-  // ---- "Tick 'I confirm this is true' boxes" (only if the member turned it on): boxes saying the answers are true.
-  if (data.certify === true) {
-    const CERTIFY = /\b(certify|attest|affirm|declare|confirm|acknowledge)\b[\s\S]{0,200}\b(true|accurate|correct|complete|truthful)\b/i;
-    const NOT_THESE = /terms|privacy|marketing|newsletter|text messages?|\bsms\b|contact me|email me|background check|drug (test|screen)|credit check|signature|sign\b|arbitration|data (processing|retention)|store my|future (jobs|opportunities)/i;
-    for (const el of document.querySelectorAll("input[type=checkbox]")) {
-      if (!visible(el) || el.checked || el.disabled || touched.has(el)) continue;
-      const own = clean(el.labels?.[0]?.textContent || el.closest("label")?.textContent || el.getAttribute("aria-label") || "");
-      if (!own || own.length > 600 || !CERTIFY.test(own) || NOT_THESE.test(own)) continue;
-      el.click();
-      if (!el.checked) continue;
-      touched.add(el);
-      mark(el, "filled");
-      filled.push(`Confirmed: ${own.length > 50 ? `${own.slice(0, 47)}…` : own}`);
     }
   }
 
@@ -1129,7 +1174,7 @@ async function rolearchFillOnce(data, opts) {
 
   // ---- 3. Required questions still empty: the member answers these.
   for (const el of document.querySelectorAll("input, textarea, select")) {
-    if (!visible(el) || touched.has(el) || el.disabled || isCombo(el)) continue;
+    if (!visible(el) || touched.has(el) || el.disabled || isCombo(el) || helper(el)) continue;
     const type = (el.type || "").toLowerCase();
     if (["hidden", "submit", "button", "image", "reset", "search"].includes(type)) continue;
     if (!requiredOf(el)) continue;

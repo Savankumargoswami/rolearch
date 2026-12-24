@@ -73,7 +73,7 @@ function cleanAnswerList(v: unknown): CloudAnswer[] {
     const o = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
     const by = o.by === "ai" || o.by === "you" ? o.by : "";
     return {
-      label: clip(o.label, 400),
+      label: clip(o.label, o.kind === "agree" ? 1500 : 400),
       kind: clip(o.kind, 20) || "text",
       options: Array.isArray(o.options) ? o.options.slice(0, 80).map((s) => clip(s, 160)) : [],
       required: Boolean(o.required),
@@ -201,9 +201,11 @@ export async function saveCloudAnswers(db: Db, userId: string, id: string, edits
       const v = clip(e.value, 160);
       if (v && !a.options.includes(v)) return { ok: false, message: `Pick one of the choices for “${a.label.slice(0, 60)}”.` };
       a.value = v;
-    } else a.value = clip(e.value, a.kind === "long" ? 4000 : 400);
+    } else if (a.kind === "agree") a.value = e.value === "yes" ? "yes" : "";
+    else a.value = clip(e.value, a.kind === "long" ? 4000 : 400);
     a.by = answered(a) ? "you" : "";
-    if (answered(a) && a.kind !== "long") learn.push({ q: a.label, a: a.kind === "multi" ? a.values.join(", ") : a.value });
+    // An agreement is for this one application: never remembered for others.
+    if (answered(a) && a.kind !== "long" && a.kind !== "agree") learn.push({ q: a.label, a: a.kind === "multi" ? a.values.join(", ") : a.value });
   }
   // Paused part way: with everything answered, the server goes on with it.
   const goesOn = row.partial && !missing(answers).length;

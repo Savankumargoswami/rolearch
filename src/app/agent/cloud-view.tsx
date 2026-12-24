@@ -15,6 +15,7 @@ const primary = "inline-flex min-h-11 shrink-0 whitespace-nowrap items-center ju
 const outline = "inline-flex min-h-11 shrink-0 whitespace-nowrap items-center justify-center gap-2 rounded-full border border-ink/25 px-5 font-medium hover:border-ink disabled:opacity-50";
 const field = "w-full rounded-xl border border-line bg-paper/40 px-3 py-2 text-[0.95rem]";
 const answered = (a: CloudAnswer) => (a.kind === "multi" ? a.values.length > 0 : a.value.trim() !== "");
+const shorten = (s: string) => (s.length > 90 ? `${s.slice(0, 88).trimEnd()}…` : s);
 const missingOf = (answers: CloudAnswer[]) => answers.filter((a) => a.required && !answered(a)).length;
 
 export function CloudPanel({ picks, cloud, accounts, onRefresh }: { picks: Pick[]; cloud: CloudApply[]; accounts: boolean; onRefresh: () => Promise<void> }) {
@@ -124,7 +125,7 @@ export function CloudPanel({ picks, cloud, accounts, onRefresh }: { picks: Pick[
           </div>
           <ul className="mt-3 flex flex-col gap-4">
             {waiting.map((c) => (
-              <CloudItem key={c.id} item={c} busy={busy !== ""} onApprove={() => approve([c.id])} onChange={onRefresh} />
+              <CloudItem key={c.id} item={c} url={picks.find((p) => p.id === c.pickId)?.applyUrl ?? ""} busy={busy !== ""} onApprove={() => approve([c.id])} onChange={onRefresh} />
             ))}
           </ul>
         </div>
@@ -136,19 +137,24 @@ export function CloudPanel({ picks, cloud, accounts, onRefresh }: { picks: Pick[
 /** Sites where the pages were saved as a draft on the way (an account, or more than one page). */
 const accounts = (c: CloudApply) => c.steps.some((s) => s.event === "last_page" || s.event === "account_made" || s.event === "sign_in");
 
-function CloudItem({ item, busy, onApprove, onChange }: { item: CloudApply; busy: boolean; onApprove: () => void; onChange: () => Promise<void> }) {
+function CloudItem({ item, url, busy, onApprove, onChange }: { item: CloudApply; url: string; busy: boolean; onApprove: () => void; onChange: () => Promise<void> }) {
   const [answers, setAnswers] = useState(item.answers);
   const [dirty, setDirty] = useState<Set<number>>(new Set());
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
+  const [saved, setSaved] = useState(false);
   const missing = missingOf(answers);
+  // What needed the member when this opened comes first, and stays in place while they type.
+  const [first] = useState(() => new Set(item.answers.flatMap((a, i) => (a.required && !answered(a) ? [i] : []))));
+  const rest = answers.map((_, i) => i).filter((i) => !first.has(i));
   const ai = answers.filter((a) => a.by === "ai").length;
 
   const set = (i: number, patch: Partial<CloudAnswer>) => {
     setAnswers((xs) => xs.map((a, j) => (j === i ? { ...a, ...patch } : a)));
     setDirty((d) => new Set(d).add(i));
+    setSaved(false);
   };
-  const save = async () => {
+  const save = async (send = false) => {
     setSaving(true);
     setErr("");
     const r = await saveCloudAnswersAction(
@@ -158,7 +164,9 @@ function CloudItem({ item, busy, onApprove, onChange }: { item: CloudApply; busy
     if (r.ok) {
       setAnswers(r.answers);
       setDirty(new Set());
-      if (r.goesOn) await onChange(); // it goes back to being filled
+      setSaved(true);
+      if (send && !missingOf(r.answers)) onApprove();
+      else if (r.goesOn) await onChange(); // it goes back to being filled
     } else setErr(r.message);
     setSaving(false);
   };
@@ -168,6 +176,34 @@ function CloudItem({ item, busy, onApprove, onChange }: { item: CloudApply; busy
     if (!r.ok) setErr(r.message);
     await onChange();
     setSaving(false);
+  };
+
+  const question = (i: number) => {
+    const a = answers[i];
+    const empty = a.required && !answered(a);
+    if (a.kind === "agree")
+      return (
+        <li key={i}>
+          <label className="flex items-start gap-3">
+            <input type="checkbox" checked={a.value === "yes"} onChange={(e) => set(i, { value: e.target.checked ? "yes" : "" })} className="mt-0.5 size-5 shrink-0 accent-[#0e1f2f]" />
+            <span className={empty ? "text-[#2c5585]" : ""}>
+              {a.label}
+              {a.required ? " *" : ""}
+            </span>
+          </label>
+        </li>
+      );
+    return (
+      <li key={i}>
+        <label className="block">
+          <span className={`block font-medium ${empty ? "text-[#2c5585]" : ""}`}>
+            {a.label}
+            {a.required ? " *" : ""}
+          </span>
+          <Answer a={a} onChange={(patch) => set(i, patch)} />
+        </label>
+      </li>
+    );
   };
 
   return (
@@ -195,31 +231,44 @@ function CloudItem({ item, busy, onApprove, onChange }: { item: CloudApply; busy
               {item.filled.length > 12 ? ` and ${item.filled.length - 12} more` : ""}
             </p>
           ) : null}
-          {answers.length ? (
-            <details className="mt-2" open={missing > 0}>
+          {first.size ? (
+            <div className="mt-3 rounded-xl border border-[#2c5585]/40 bg-[#2c5585]/5 p-4">
+              <p className="font-semibold text-[#2c5585]">{first.size === 1 ? "Only you can answer this one" : `Only you can answer these ${first.size}`}</p>
+              <ol className="mt-2 flex flex-col gap-3">{[...first].map(question)}</ol>
+              {url && answers.some((a) => a.kind === "agree") ? (
+                <a href={url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex min-h-10 items-center underline">
+                  Read it on the employer’s form
+                </a>
+              ) : null}
+            </div>
+          ) : null}
+          {rest.length ? (
+            <details className="mt-2">
               <summary className="cursor-pointer font-medium">
-                {answers.length} {answers.length === 1 ? "question" : "questions"}
+                {rest.length} {first.size ? "other " : ""}{rest.length === 1 ? "question" : "questions"}
                 {ai ? ` (${ai} answered by Rolearch from your resume)` : ""}: check or change
               </summary>
-              <ol className="mt-3 flex flex-col gap-3">
-                {answers.map((a, i) => (
-                  <li key={i}>
-                    <label className="block">
-                      <span className={`block font-medium ${a.required && !answered(a) ? "text-[#2c5585]" : ""}`}>
-                        {a.label}
-                        {a.required ? " *" : ""}
-                      </span>
-                      <Answer a={a} onChange={(patch) => set(i, patch)} />
-                    </label>
-                  </li>
-                ))}
-              </ol>
+              <ol className="mt-3 flex flex-col gap-3">{rest.map(question)}</ol>
             </details>
           ) : null}
           {err ? <p className="mt-2 text-[#b42318]">{err}</p> : null}
+          {missing ? (
+            <p role="status" className="mt-3 font-medium text-[#2c5585]">
+              {saved ? "Saved, but not sent. " : "Not sent. "}
+              {missing === 1 ? "1 question still needs your answer" : `${missing} questions still need your answer`}: “{shorten(answers.find((a) => a.required && !answered(a))?.label ?? "")}”
+            </p>
+          ) : saved && !dirty.size && !item.partial ? (
+            <p role="status" className="mt-3 font-medium">Saved. Press “Approve & send” to send it.</p>
+          ) : null}
           <div className="mt-3 flex flex-wrap gap-2">
+            {dirty.size && !missing && !item.partial ? (
+              <button type="button" onClick={() => save(true)} disabled={busy || saving} className={primary}>
+                {saving ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <Send aria-hidden="true" className="size-4" />}
+                Save and send
+              </button>
+            ) : null}
             {dirty.size ? (
-              <button type="button" onClick={save} disabled={saving} className={outline}>
+              <button type="button" onClick={() => save()} disabled={busy || saving} className={outline}>
                 {saving ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <Check aria-hidden="true" className="size-4" />}
                 {item.partial && !missing ? "Save and carry on" : "Save my answers"}
               </button>

@@ -183,7 +183,9 @@ class Bridge:
                 elif str(a.get("value", "")).strip():
                     out.append({"id": q["id"], "value": a["value"], "values": []})
             return {"ok": True, "answers": out}
-        r = self.api.call("answer", url=msg.get("url", ""), title=msg.get("title", ""), questions=qs)
+        # Agreement boxes are never sent to be answered: only the member can agree to something.
+        ask = [q for q in qs if q.get("kind") != "agree"]
+        r = self.api.call("answer", url=msg.get("url", ""), title=msg.get("title", ""), questions=ask) if ask else {"ok": True, "answers": []}
         if not r.get("ok"):
             self.ai_error = str(r.get("message") or "Couldn't answer the questions.")
             r = {"ok": False, "answers": [], "message": self.ai_error}
@@ -191,13 +193,16 @@ class Bridge:
         for q in qs:
             a = got.get(q.get("id")) or {}
             mine = self.prior.get(norm(q.get("label", "")))
+            if q.get("kind") == "agree" and not mine:
+                a = {}
+                got.pop(q.get("id"), None)
             if mine:
                 a = {"id": q.get("id"), "value": mine.get("value", ""), "values": mine.get("values") or []}
                 got[q.get("id")] = a
             value = str(a.get("value", "") or "")
             values = [str(v) for v in a.get("values") or []]
             entry = {
-                "label": str(q.get("label", ""))[:400],
+                "label": str(q.get("label", ""))[: 1500 if q.get("kind") == "agree" else 400],
                 "kind": str(q.get("kind", "text")),
                 "options": [str(o)[:160] for o in (q.get("options") or [])][:80],
                 "required": bool(q.get("required")),
@@ -448,6 +453,7 @@ def do_fill(browser, db, row: dict, key: str, fill_js: str) -> None:
             raise RuntimeError(str(got.get("message", ""))[:200])
         data = got["data"]
         data["autoNext"] = False
+        data["askAgree"] = True
         r = run_fill(page, data)
         if r.get("framed") and allowed_host(r["framed"]):
             page.goto(r["framed"], wait_until="domcontentloaded", timeout=45_000)
@@ -504,6 +510,7 @@ def do_send(browser, db, row: dict, key: str, fill_js: str) -> None:
             raise RuntimeError(str(got.get("message", ""))[:200])
         data = got["data"]
         data["autoNext"] = False
+        data["askAgree"] = True
         run_fill(page, data)
         # The resume is really uploaded now, and some forms redraw themselves after that: let the page settle and look
         # again, up to three times. Only what the last look still finds empty or new stops the send.
