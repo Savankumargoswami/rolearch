@@ -15,8 +15,10 @@ import "server-only";
 import { getJob } from "@/data/db";
 import { agentAllowed, agentMonth, LEASE_MS, loadAgent, preparePick, runAgent, type AgentProfile, type Pick, type Tier } from "@/lib/agent";
 import { accountsAllowed } from "@/lib/apply-inbox";
+import { SUPPORT_ORDER, supportFor, type SiteHistory } from "@/lib/apply-site";
+import { siteHistory } from "@/lib/apply-support";
 import { queueCloud } from "@/lib/cloud-apply";
-import { extensionReady, serverReady, WAITING_NOTE, WORKING_NOTE } from "@/lib/cloud-hosts";
+import { cloudReady, extensionReady, serverReady, WAITING_NOTE, WORKING_NOTE } from "@/lib/cloud-hosts";
 import type { Who } from "@/lib/resume-tools";
 
 type Db = Who["db"];
@@ -27,7 +29,7 @@ const FRESH_DAYS = 10;
 const LANES = 4;
 
 /** `pilot`: Auto Apply picks for them. Otherwise only the jobs they approved and pressed Prepare on are worked on. */
-type Member = { id: string; email: string; agent: AgentProfile; accounts: boolean; pilot: boolean };
+type Member = { id: string; email: string; agent: AgentProfile; accounts: boolean; pilot: boolean; history: SiteHistory };
 export type TickReport = { members: number; searched: number; picked: number; prepared: number; queued: number; errors: string[] };
 
 /** How many new applications autopilot may start today for this member. */
@@ -54,10 +56,10 @@ async function finishable(p: { job_id: string; on_rolearch: boolean }, m: Member
   if (p.on_rolearch) return agent.consentAt ? "" : null;
   const job = await getJob(p.job_id).catch(() => null);
   const url = job?.applyUrl || job?.jobUrl || "";
-  return url && (serverReady(url, m.accounts) || (agent.answers.autopilot.workday && extensionReady(url))) ? url : null;
+  return url && (serverSends(url, m) || (agent.answers.autopilot.workday && (extensionReady(url) || cloudReady(url)))) ? url : null;
 }
-/** Sent from the server (no extension needed) for this member. */
-const serverSends = (url: string, m: Member) => serverReady(url, m.accounts);
+/** Sent from the server (no extension needed) for this member: not on sites that asked for a person last time. */
+const serverSends = (url: string, m: Member) => supportFor(url, m.history, serverReady(url, m.accounts)) !== "you" && serverReady(url, m.accounts);
 
 /** Step 2 for one member: approve the best fresh matches it can finish, up to today's room. */
 async function pickFor(db: Db, m: Member): Promise<number> {
@@ -67,17 +69,22 @@ async function pickFor(db: Db, m: Member): Promise<number> {
   const tiers: Tier[] = ap.tiers === "strong" ? ["strong"] : ["strong", "maybe"];
   const { data } = await db
     .from("agent_picks")
-    .select("id,job_id,on_rolearch")
+    .select("id,job_id,on_rolearch,tier,score")
     .eq("user_id", m.id)
     .eq("status", "new")
     .in("tier", tiers)
     .gte("found_at", new Date(Date.now() - FRESH_DAYS * 24 * HOUR).toISOString())
     .order("score", { ascending: false })
     .limit(60);
+  // The ones Rolearch can send by itself come first; then the better match, on a site it has sent on before.
+  const found = await Promise.all(((data ?? []) as { id: string; job_id: string; on_rolearch: boolean; tier: Tier; score: number }[]).map(async (p) => ({ ...p, url: await finishable(p, m) })));
+  const order = (p: { url: string | null; tier: Tier; score: number }) => {
+    const s = p.url ? SUPPORT_ORDER[supportFor(p.url, m.history, serverSends(p.url, m)) ?? "new"] : 0;
+    return (s === SUPPORT_ORDER.you ? 10_000 : 0) + (p.tier === "strong" ? 0 : 5_000) + s * 1_000 - p.score;
+  };
   let picked = 0;
-  for (const p of (data ?? []) as { id: string; job_id: string; on_rolearch: boolean }[]) {
+  for (const { url, ...p } of found.sort((a, b) => order(a) - order(b))) {
     if (picked >= room) break;
-    const url = await finishable(p, m);
     if (url === null) continue; // left in the list for the member
     const { data: ok } = await db
       .from("agent_picks")
@@ -86,7 +93,7 @@ async function pickFor(db: Db, m: Member): Promise<number> {
       .update({
         status: "approved",
         ...(url ? { apply_url: url.slice(0, 1000) } : {}),
-        note: url && !serverSends(url, m) && extensionReady(url) ? "Picked by Auto Apply. You send this one with the extension." : "Picked by Auto Apply.",
+        note: url && !serverSends(url, m) ? "Picked by Auto Apply. You send this one with the extension." : "Picked by Auto Apply.",
         updated_at: new Date(Date.now() - LEASE_MS - 1000).toISOString(),
       })
       .eq("user_id", m.id)
@@ -116,7 +123,8 @@ export async function prepareNow(who: Who, id: string): Promise<Awaited<ReturnTy
   const r = await preparePick(who, id);
   if (!r.ok || r.pick.status !== "ready") return r;
   const [agent, accounts] = await Promise.all([loadAgent(who.db, who.id), accountsAllowed(who.db, who.id).catch(() => false)]);
-  if (serverReady(r.pick.applyUrl, accounts)) {
+  const can = serverReady(r.pick.applyUrl, accounts);
+  if (can && supportFor(r.pick.applyUrl, await siteHistory(), can) !== "you") {
     const ap = agent?.answers.autopilot;
     const q = await queueCloud(who.db, who.id, [r.pick.id], { auto: Boolean(ap?.on && ap.autoSend) }).catch(() => null);
     if (q && !q.ok) return { ok: true, pick: { ...r.pick, note: q.message } satisfies Pick };
@@ -147,6 +155,7 @@ export async function autopilotTick(db: Db, budgetMs: number): Promise<TickRepor
   const { data: asked } = await db.from("agent_picks").select("user_id").eq("status", "approved").in("note", [WAITING_NOTE, WORKING_NOTE]).limit(5000);
   const ids = new Set([...((rows ?? []) as { user_id: string }[]), ...((asked ?? []) as { user_id: string }[])].map((r) => String(r.user_id)));
   const members: Member[] = [];
+  const history = await siteHistory();
   for (const id of ids) {
     if (left() < 60_000) break;
     if (!(await agentAllowed(id, db)).ok) continue;
@@ -156,7 +165,7 @@ export async function autopilotTick(db: Db, budgetMs: number): Promise<TickRepor
     const { data: u } = await db.auth.admin.getUserById(id);
     // Sites that need an account or save drafts: only with the member's consent to employer accounts.
     const accounts = await accountsAllowed(db, id).catch(() => false);
-    const m: Member = { id, email: u?.user?.email ?? "", agent, accounts, pilot };
+    const m: Member = { id, email: u?.user?.email ?? "", agent, accounts, pilot, history };
     members.push(m);
     if (!pilot) continue; // nothing is searched or picked for them
     try {

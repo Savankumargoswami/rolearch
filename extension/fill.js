@@ -205,6 +205,36 @@ function rolearchCaptcha() {
 
 var US_STATES = { AL: "alabama", AK: "alaska", AZ: "arizona", AR: "arkansas", CA: "california", CO: "colorado", CT: "connecticut", DE: "delaware", DC: "district of columbia", FL: "florida", GA: "georgia", HI: "hawaii", ID: "idaho", IL: "illinois", IN: "indiana", IA: "iowa", KS: "kansas", KY: "kentucky", LA: "louisiana", ME: "maine", MD: "maryland", MA: "massachusetts", MI: "michigan", MN: "minnesota", MS: "mississippi", MO: "missouri", MT: "montana", NE: "nebraska", NV: "nevada", NH: "new hampshire", NJ: "new jersey", NM: "new mexico", NY: "new york", NC: "north carolina", ND: "north dakota", OH: "ohio", OK: "oklahoma", OR: "oregon", PA: "pennsylvania", RI: "rhode island", SC: "south carolina", SD: "south dakota", TN: "tennessee", TX: "texas", UT: "utah", VT: "vermont", VA: "virginia", WA: "washington", WV: "west virginia", WI: "wisconsin", WY: "wyoming" };
 
+// Whether a choice on a list means the same as what the member has: every word of one is in the other, and what they
+// share says something ("Certified" or "University" alone doesn't). A near miss is left for the member: picking a
+// certificate or school they don't have would put something untrue on their application.
+function rolearchMeans(value, option) {
+  // "Boston University, MA" or "… (BU)": the part before the comma is the name.
+  const name = String(value || "").split(/[,(]/)[0].trim();
+  if (name && name !== String(value).trim() && rolearchMeans(name, option)) return true;
+  const words = (v) => new Set(String(v || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z0-9+#]+/).filter((w) => w && !/^(the|of|and|a|an|in|for|at|inc|llc)$/.test(w)));
+  const plain = /^(certified|certification|certificate|certificates|university|college|institute|school|degree|associate|professional|practitioner|specialist|other|management|business|general)$/;
+  const A = words(value);
+  const B = words(option);
+  if (!A.size || !B.size) return false;
+  const [few, many] = A.size <= B.size ? [A, B] : [B, A];
+  if (![...few].every((w) => many.has(w))) return false;
+  const telling = [...few].filter((w) => !plain.test(w)).length;
+  // All of the member's words are in the choice; or the choice is a shorter name for it, with at least two telling words.
+  return few === A || A.size === B.size ? telling > 0 : telling > 1;
+}
+
+// A date the way the box wants it: "2024-06" for a month box, "2024-06-01" for a date box; "" if it isn't a date.
+function rolearchDate(type, value) {
+  const v = String(value || "").trim();
+  const m = /^(\d{4})-(\d{1,2})(?:-(\d{1,2}))?$/.exec(v);
+  const us = /^(\d{1,2})\/(?:(\d{1,2})\/)?(\d{4})$/.exec(v);
+  const d = m ? [m[1], m[2], m[3]] : us ? [us[3], us[1], us[2]] : null;
+  if (!d || Number(d[1]) < 1 || Number(d[1]) > 12) return "";
+  const month = `${d[0]}-${d[1].padStart(2, "0")}`;
+  return type === "month" ? month : d[2] ? `${month}-${d[2].padStart(2, "0")}` : "";
+}
+
 // The choice made in a searchable drop-down (react-select, Workday). Its text box stays empty after choosing: the choice is
 // shown beside it, inside the drop-down's own frame ("control").
 function rolearchChosen(el) {
@@ -474,6 +504,8 @@ async function rolearchFillOnce(data, opts) {
     if (/first[\s_-]?name|given[\s_-]?name|firstname|legalname.*first/.test(l)) return { kind: "text", value: f.firstName, name: "First name" };
     if (/last[\s_-]?name|family[\s_-]?name|surname|lastname|legalname.*last/.test(l)) return { kind: "text", value: f.lastName, name: "Last name" };
     if (/full[\s_-]?name|^name\b|\byour name\b|_systemfield_name|\| name \||^name$/.test(l)) return { kind: "text", value: f.fullName, name: "Full name" };
+    // "Start date" of a past job or school is not when the member can start this one.
+    if (/start date/.test(l) && el && (/^(month|date)$/.test(el.type || "") || /experience|employment|education|work history/.test(sectionOf(el)))) return null;
     if (/start date|available to start|earliest (start|date)|availability|notice period/.test(l)) return { kind: "text", value: f.startDate, name: "Start date" };
     if (/address line ?2|addressline2|apartment|suite|\bapt\b/.test(l)) return null;
     if (/address line|addressline1|street|^address$|\| address \|/.test(l) && !/e-?mail|web|ip address/.test(l)) return f.street ? { kind: "text", value: f.street, name: "Street address" } : null;
@@ -626,11 +658,7 @@ async function rolearchFillOnce(data, opts) {
       const m = /^(\d{4})(?:-(\d{2}))?/.exec(v || "");
       return m ? { y: m[1], m: m[2] || "" } : null;
     };
-    const near = (a, b) => {
-      const w = (v) => clean(v).toLowerCase().split(/[^a-z0-9]+/).filter((x) => x.length > 2);
-      const A = w(a);
-      return same(a, b) || clean(b).toLowerCase().includes(clean(a).toLowerCase()) || A.some((x) => w(b).includes(x));
-    };
+    const near = (a, b) => same(a, b) || rolearchMeans(a, b);
     const options = () => [...document.querySelectorAll("[role=option], [data-automation-id=promptOption], [data-automation-id=promptLeafNode]")].filter(visible);
     // A search box with a list (Workday "prompts"): type, then take the matching result, else "Other", else nothing.
     async function promptPick(el, value) {
@@ -844,7 +872,8 @@ async function rolearchFillOnce(data, opts) {
     apply.set(id, { fn, els, key: k, label });
   };
   // The unseen box some drop-downs (react-select, Greenhouse) keep behind them to say "required": not a question.
-  const helper = (el) => el.tagName === "INPUT" && el.getAttribute("aria-hidden") === "true" && el.tabIndex === -1;
+  // Nor are trap boxes ("honeypot", Workday's "beecatcher"): people never see them, so they stay empty.
+  const helper = (el) => (el.tagName === "INPUT" && el.getAttribute("aria-hidden") === "true" && el.tabIndex === -1) || /honey-?pot|beecatcher/i.test(`${el.name || ""} ${el.id} ${el.getAttribute("data-automation-id") || ""}`);
   const requiredOf = (el) => el.required || el.getAttribute("aria-required") === "true" || /\*|required/i.test(el.labels?.[0]?.textContent || "");
 
   // Text boxes, text areas, number and date boxes, and ordinary drop-downs.
@@ -881,7 +910,7 @@ async function rolearchFillOnce(data, opts) {
       );
       continue;
     }
-    const kind = el.tagName === "TEXTAREA" ? "long" : type === "number" ? "number" : type === "date" ? "date" : "text";
+    const kind = el.tagName === "TEXTAREA" ? "long" : type === "number" ? "number" : type === "date" || type === "month" ? "date" : "text";
     add(
       label,
       kind,
@@ -889,17 +918,37 @@ async function rolearchFillOnce(data, opts) {
       requiredOf(el),
       (a) => {
         if (!a.value) return false;
-        if (type === "date" && !/^\d{4}-\d{2}-\d{2}$/.test(a.value)) {
-          const m = a.value.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-          if (!m) return false;
-          setValue(el, `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`);
-          return true;
+        if (type === "date" || type === "month") {
+          const d = rolearchDate(type, a.value);
+          if (d) setValue(el, d);
+          return Boolean(d);
         }
         setValue(el, a.value);
         return true;
       },
       [el],
     );
+  }
+
+  // Writing boxes with their own toolbar (TinyMCE): the text lives in a small page of its own, and the form's real box is hidden.
+  for (const frame of document.querySelectorAll("iframe[id$=_ifr]")) {
+    const box = document.getElementById(frame.id.slice(0, -4));
+    let body = null;
+    try {
+      body = frame.contentDocument && frame.contentDocument.body;
+    } catch {
+      /* another site's frame */
+    }
+    if (!box || !body || !visible(frame) || touched.has(box) || clean(body.textContent)) continue;
+    const label = shortLabel(box);
+    add(label, "long", [], requiredOf(box) || /\*/.test(box.labels?.[0]?.textContent || ""), (a) => {
+      if (!a.value) return false;
+      body.replaceChildren(...a.value.split(/\n+/).map((t) => Object.assign(frame.contentDocument.createElement("p"), { textContent: t })));
+      body.dispatchEvent(new Event("input", { bubbles: true }));
+      box.value = body.innerHTML;
+      for (const t of ["input", "change"]) box.dispatchEvent(new Event(t, { bubbles: true }));
+      return true;
+    }, [box]);
   }
 
   // Radio groups (by name, or a role=radiogroup) with nothing picked yet.
@@ -1031,9 +1080,8 @@ async function rolearchFillOnce(data, opts) {
       const place = typed.match(/^([^,]+),\s*([A-Z]{2})\b/);
       const state = place && US_STATES[place[2]];
       const inState = (t) => !state || t.includes(state) || new RegExp(`,\\s*${place[2].toLowerCase()}\\b`).test(t);
-      // After typing, take a result only if it really matches what was typed (shares a word with it). Otherwise clear
+      // After typing, take a result only if it really means what was typed (rolearchMeans). Otherwise clear
       // the box and leave the question to the member: a wrong pick, or "No items", shows an error on the page.
-      const words = (v) => clean(v).toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2);
       for (const look of typed ? (state ? [typed, place[1].trim()] : [typed]) : [""]) {
         if (el.tagName === "INPUT" && look) {
           setValue(el, look.slice(0, 40));
@@ -1043,7 +1091,7 @@ async function rolearchFillOnce(data, opts) {
         const has = (x) => clean(x.textContent).toLowerCase();
         const o =
           opts.find((x) => same(x.textContent, text)) ||
-          (look ? opts.find((x) => has(x).startsWith(look.toLowerCase())) || opts.find((x) => has(x).includes(look.toLowerCase())) || opts.find((x) => words(look).some((w) => words(has(x)).includes(w))) : null);
+          (look ? opts.find((x) => has(x).startsWith(look.toLowerCase())) || opts.find((x) => rolearchMeans(look, has(x))) : null);
         if (o) {
           o.scrollIntoView({ block: "nearest" });
           press(o);

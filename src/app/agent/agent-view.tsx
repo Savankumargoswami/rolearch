@@ -8,12 +8,12 @@ import type { AgentSummary, DueFollowUp } from "@/lib/agent-followups";
 import type { Inbox } from "@/lib/apply-inbox";
 import type { CloudApply } from "@/lib/cloud-apply";
 import { CHROME_EXTENSION_URL } from "@/components/add-to-chrome";
-import { extensionReady, isWorkday, serverReady } from "@/lib/cloud-hosts";
+import { SUPPORT_ORDER, supportFor, type SiteHistory, type Support } from "@/lib/apply-site";
+import { serverReady } from "@/lib/cloud-hosts";
 import type { PilotStatus } from "@/lib/autopilot";
-import { CloudPanel } from "./cloud-view";
 import { InboxPanel } from "./inbox-view";
 import { PilotPanel } from "./pilot-view";
-import { ProgressPanel } from "./progress-view";
+import { applicationRows, Applications } from "./progress-view";
 import { appliedThere, connectExtension, decidePicks, disconnectExtensionAction, followUpAction, prepareOne, runNow, saveInboxAction, saveSetup, startPreparingAction } from "./actions";
 
 const TIERS: { id: Tier; label: string; lead: string; tone: string }[] = [
@@ -21,7 +21,9 @@ const TIERS: { id: Tier; label: string; lead: string; tone: string }[] = [
   { id: "maybe", label: "50-50", lead: "Worth a shot: some requirements aren’t shown yet.", tone: "text-[#2c5585]" },
   { id: "unlikely", label: "Long shot", lead: "We don’t think these will call back, but you decide.", tone: "text-[#b4532a]" },
 ];
-const DONE: Pick["status"][] = ["ready", "submitted", "needs_you", "failed"];
+type Tab = "applications" | "jobs" | "inbox" | "settings";
+// Links from emails and phone alerts (lib/cloud-notify.ts) and from other parts of this page.
+const TAB_OF: Record<string, Tab> = { "#applications": "applications", "#cloud": "applications", "#results": "applications", "#progress": "applications", "#need-accounts": "applications", "#jobs": "jobs", "#inbox": "inbox", "#settings": "settings", "#autopilot": "settings" };
 const input = "h-11 w-full rounded-xl border border-line bg-paper/40 px-3 text-[0.95rem]";
 const primary = "inline-flex min-h-11 shrink-0 whitespace-nowrap items-center justify-center gap-2 rounded-full bg-ink px-5 font-medium text-paper hover:bg-ink-hover disabled:opacity-50";
 const outline = "inline-flex min-h-11 shrink-0 whitespace-nowrap items-center justify-center gap-2 rounded-full border border-ink/25 px-5 font-medium hover:border-ink disabled:opacity-50";
@@ -31,6 +33,7 @@ type Props = {
   initialPicks: Pick[];
   initialSummary: AgentSummary;
   initialCloud: CloudApply[];
+  initialHistory: SiteHistory;
   initialPilot: PilotStatus | null;
   initialInbox: Inbox | null;
   blocked: string | null;
@@ -39,11 +42,12 @@ type Props = {
   defaults: { location: string; linkedin: string };
 };
 
-export function AgentView({ initialAgent, initialPicks, initialSummary, initialCloud, initialPilot, initialInbox, blocked, profileReady, extensionOn, defaults }: Props) {
+export function AgentView({ initialAgent, initialPicks, initialSummary, initialCloud, initialHistory, initialPilot, initialInbox, blocked, profileReady, extensionOn, defaults }: Props) {
   const [agent, setAgent] = useState(initialAgent);
   const [picks, setPicks] = useState(initialPicks);
   const [summary, setSummary] = useState(initialSummary);
   const [cloud, setCloud] = useState(initialCloud);
+  const [siteHistory, setHistory] = useState(initialHistory);
   const [pilot, setPilot] = useState(initialPilot);
   const [inbox, setInbox] = useState(initialInbox);
   const [editing, setEditing] = useState(!initialAgent);
@@ -51,6 +55,16 @@ export function AgentView({ initialAgent, initialPicks, initialSummary, initialC
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [progress, setProgress] = useState<{ done: number; total: number; id: string } | null>(null);
+  const [tab, setTab] = useState<Tab>(() => (applicationRows(initialPicks, initialCloud, "", initialHistory).length ? "applications" : "jobs"));
+  useEffect(() => {
+    const go = () => {
+      const t = TAB_OF[location.hash];
+      if (t) setTab(t);
+    };
+    go();
+    addEventListener("hashchange", go);
+    return () => removeEventListener("hashchange", go);
+  }, []);
 
   const refresh = async () => {
     const r = await fetch("/agent/data", { cache: "no-store" }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
@@ -59,6 +73,7 @@ export function AgentView({ initialAgent, initialPicks, initialSummary, initialC
       setPicks(r.picks);
       if (r.summary) setSummary(r.summary);
       if (r.cloud) setCloud(r.cloud);
+      if (r.history) setHistory(r.history);
       if (r.pilot !== undefined) setPilot(r.pilot);
       if (r.inbox) setInbox(r.inbox);
     }
@@ -69,7 +84,12 @@ export function AgentView({ initialAgent, initialPicks, initialSummary, initialC
     if (!r) return false;
     setPicks(r.picks);
     setCloud(r.cloud);
+    if (r.history) setHistory(r.history);
     return true;
+  };
+  const show = (t: Tab) => {
+    setTab(t);
+    history.replaceState(null, "", `#${t}`);
   };
   const flip = (id: string) =>
     setChosen((s) => {
@@ -102,6 +122,10 @@ export function AgentView({ initialAgent, initialPicks, initialSummary, initialC
   };
 
   const approved = picks.filter((p) => p.status === "approved");
+  // Jobs Rolearch can send come first in each group.
+  const support = (p: Pick) => (p.onRolearch ? "auto" : supportFor(p.applyUrl, siteHistory, serverReady(p.applyUrl, true)));
+  const sendOrder = (p: Pick) => SUPPORT_ORDER[support(p) ?? "new"];
+  const waiting = picks.filter((p) => p.status === "new" || p.status === "approved");
   const go = async () => {
     setBusy("prepare");
     setMsg(null);
@@ -113,6 +137,7 @@ export function AgentView({ initialAgent, initialPicks, initialSummary, initialC
       setProgress(null);
       return setBusy("");
     }
+    show("applications"); // where each one shows how it's going
     for (let i = 0; i < queue.length; i++) {
       const r = await prepareOne(queue[i].id);
       if (r.ok) setPicks((ps) => ps.map((p) => (p.id === r.pick.id ? r.pick : p)));
@@ -149,146 +174,223 @@ export function AgentView({ initialAgent, initialPicks, initialSummary, initialC
         </div>
       ) : null}
 
-      {editing ? (
+      {!agent ? (
         <Setup
-          agent={agent}
+          agent={null}
           defaults={defaults}
           onSaved={async () => {
-            const first = !agent;
             setEditing(false);
             await refresh();
-            if (first) await find(); // the first look happens straight away
+            show("jobs");
+            await find(); // the first look happens straight away
           }}
         />
       ) : (
-        <section className="flex flex-col gap-3 rounded-2xl border border-line bg-surface p-5 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <p className="font-semibold">
-              Looking for {agent?.roles.join(", ")}
-              {agent?.workMode && agent.workMode !== "any" ? ` · ${agent.workMode}` : ""}
-              {agent?.locations.length ? ` · ${agent.locations.join(", ")}` : " · anywhere in the US"}
+        <>
+          <Tabs
+            tab={tab}
+            onTab={show}
+            tabs={[
+              { id: "applications", label: "Applications", n: applicationRows(picks, cloud, progress?.id ?? "", siteHistory).length },
+              { id: "jobs", label: "New jobs", n: waiting.length },
+              { id: "inbox", label: "Apply Inbox", n: inbox?.mail.filter((m) => !m.readAt && m.kind !== "code" && m.kind !== "verify").length ?? 0 },
+              { id: "settings", label: "Settings", n: 0 },
+            ]}
+          />
+          {msg ? (
+            <p role="status" className={`rounded-xl px-4 py-3 text-sm ${msg.ok ? "bg-[#1f7a4d]/10 text-[#1f7a4d]" : "bg-[#b42318]/10 text-[#b42318]"}`}>
+              {msg.text}
             </p>
-            <p className="text-sm text-muted">
-              {agent?.active ? "Checks for new jobs every day." : "Daily checks are off."} {agent?.consent ? "Sends applications to jobs posted on Rolearch after you approve them." : "Won’t send anything; it prepares, you apply."}
-              {/* The server and the browser can be in different time zones: the browser's wins. */}
-              {agent?.lastRunAt ? <span suppressHydrationWarning>{` Last looked ${new Date(agent.lastRunAt).toLocaleString()}.`}</span> : null}
-            </p>
-          </div>
-          <div className="flex shrink-0 gap-2">
-            <button type="button" onClick={() => setEditing(true)} className={outline}>
-              Edit
-            </button>
-            <button type="button" onClick={find} disabled={busy !== "" || !profileReady} className={primary}>
-              {busy === "run" ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <Search aria-hidden="true" className="size-4" />}
-              Find jobs now
-            </button>
-          </div>
-        </section>
-      )}
+          ) : null}
+          <div role="tabpanel" id="agent-panel" aria-labelledby={`tab-${tab}`} className="flex flex-col gap-8">
+            {tab === "applications" ? (
+              <>
+                {inbox && !inbox.accounts ? <NeedAccounts picks={picks} onAllowed={refresh} /> : null}
+                <Applications
+                  picks={picks}
+                  cloud={cloud}
+                  history={siteHistory}
+                  accounts={Boolean(inbox?.accounts)}
+                  preparing={progress?.id ?? ""}
+                  pilotOn={agent.answers.autopilot.on}
+                  onProgress={look}
+                  onRefresh={refresh}
+                  onApplied={async (id) => {
+                    const r = await appliedThere(id);
+                    if (!r.ok) return setMsg({ ok: false, text: r.message });
+                    setPicks((ps) => ps.map((p) => (p.id === id ? { ...p, status: "submitted", note: "You applied on the employer’s site." } : p)));
+                    await refresh();
+                  }}
+                />
+                {summary.total ? <Sent summary={summary} onChange={refresh} /> : null}
+              </>
+            ) : null}
 
-      {agent && !editing && profileReady ? <PilotPanel pilot={agent.answers.autopilot} status={pilot} accounts={Boolean(inbox?.accounts)} onSaved={refresh} /> : null}
-      {agent && !editing && inbox ? <InboxPanel inbox={inbox} onRefresh={refresh} /> : null}
-
-      <ProgressPanel picks={picks} cloud={cloud} accounts={Boolean(inbox?.accounts)} preparing={progress?.id ?? ""} pilotOn={Boolean(agent?.answers.autopilot.on)} onProgress={look} onRefresh={refresh} />
-
-      {summary.total ? <Applications summary={summary} onChange={refresh} /> : null}
-
-      {msg ? (
-        <p role="status" className={`rounded-xl px-4 py-3 text-sm ${msg.ok ? "bg-[#1f7a4d]/10 text-[#1f7a4d]" : "bg-[#b42318]/10 text-[#b42318]"}`}>
-          {msg.text}
-        </p>
-      ) : null}
-
-      {approved.length ? (
-        <section className="flex flex-col gap-3 rounded-2xl border border-ink bg-surface p-5 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <p className="font-semibold">
-              {approved.length} approved {approved.length === 1 ? "job" : "jobs"}
-            </p>
-            <p className="text-sm text-muted">
-              {progress ? `Working on ${progress.done + 1} of ${progress.total}… about 30 seconds each. You can close this page: Auto Apply finishes them on Rolearch’s server.` : "Auto Apply tailors your resume and writes a cover letter for each, sends the ones posted on Rolearch, and fills in the employer’s form where it can."}
-            </p>
-          </div>
-          <button type="button" onClick={go} disabled={busy !== ""} className={`${primary} bg-signal text-ink hover:bg-[#ebb877]`}>
-            {busy === "prepare" ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <Send aria-hidden="true" className="size-4" />}
-            Prepare them
-          </button>
-        </section>
-      ) : null}
-
-      {TIERS.map((tier) => {
-        const items = picks.filter((p) => p.tier === tier.id && (p.status === "new" || p.status === "approved"));
-        if (!items.length) return null;
-        return (
-          <section key={tier.id} aria-labelledby={`tier-${tier.id}`}>
-            <h2 id={`tier-${tier.id}`} className={`font-display text-2xl font-semibold ${tier.tone}`}>
-              {tier.label} <span className="text-base font-normal text-muted">({items.length})</span>
-            </h2>
-            <p className="text-sm text-muted">{tier.lead}</p>
-            <ul className="mt-3 divide-y divide-line rounded-2xl border border-line">
-              {items.map((p) => (
-                <li key={p.id} className="flex items-start gap-3 p-4">
-                  {p.status === "new" ? (
-                    <input type="checkbox" checked={chosen.has(p.id)} onChange={() => flip(p.id)} aria-label={`Choose ${p.title} at ${p.company}`} className="mt-1 size-5 accent-[#0e1f2f]" />
-                  ) : (
-                    <Check aria-label="Approved" className="mt-1 size-5 text-[#1f7a4d]" />
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <Link href={`/jobs/${encodeURIComponent(p.jobId)}`} className="font-semibold hover:underline">
-                      {p.title}
-                    </Link>
-                    <p className="text-sm text-muted">
-                      {p.company} · {p.place}
-                      {p.onRolearch ? <span className="ms-2 rounded-full bg-signal/20 px-2 py-0.5 text-xs font-semibold text-signal-ink">Auto Apply can send this one</span> : null}
+            {tab === "jobs" ? (
+              <>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <p className="font-semibold text-pretty">
+                      {agent.roles.join(", ")}
+                      {agent.workMode && agent.workMode !== "any" ? ` · ${agent.workMode}` : ""}
+                      {agent.locations.length ? ` · ${agent.locations.join(", ")}` : " · anywhere in the US"}
                     </p>
-                    {p.reason ? <p className="mt-1 text-sm">{p.reason}</p> : null}
+                    <p className="text-sm text-muted">
+                      {agent.active ? "Checks for new jobs every day." : "Daily checks are off."}
+                      {/* The server and the browser can be in different time zones: the browser's wins. */}
+                      {agent.lastRunAt ? <span suppressHydrationWarning>{` Last looked ${new Date(agent.lastRunAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}.`}</span> : null}
+                    </p>
                   </div>
-                  <span className={`font-display text-xl font-semibold tabular-nums ${tier.tone}`}>{p.score}</span>
-                  {p.status === "approved" ? (
-                    <button type="button" onClick={() => move("new", [p.id])} className="text-sm text-muted underline" disabled={busy !== ""}>
-                      Undo
+                  <button type="button" onClick={find} disabled={busy !== "" || !profileReady} className={outline}>
+                    {busy === "run" ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <Search aria-hidden="true" className="size-4" />}
+                    Find jobs now
+                  </button>
+                </div>
+                {approved.length ? (
+                  <section className="flex flex-col gap-3 rounded-2xl border border-ink bg-surface p-5 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <p className="font-semibold">
+                        {approved.length} approved {approved.length === 1 ? "job" : "jobs"}
+                      </p>
+                      <p className="text-sm text-muted">
+                        {progress ? `Working on ${progress.done + 1} of ${progress.total}… about 30 seconds each. You can close this page: Auto Apply finishes them on Rolearch’s server.` : "Auto Apply tailors your resume and writes a cover letter for each, sends the ones posted on Rolearch, and fills in the employer’s form where it can."}
+                      </p>
+                    </div>
+                    <button type="button" onClick={go} disabled={busy !== ""} className={`${primary} bg-signal text-ink hover:bg-[#ebb877]`}>
+                      {busy === "prepare" ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <Send aria-hidden="true" className="size-4" />}
+                      Start applying
                     </button>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-          </section>
-        );
-      })}
+                  </section>
+                ) : null}
+                {TIERS.map((tier) => {
+                  const items = picks.filter((p) => p.tier === tier.id && (p.status === "new" || p.status === "approved")).sort((x, y) => sendOrder(x) - sendOrder(y) || y.score - x.score);
+                  if (!items.length) return null;
+                  return (
+                    <section key={tier.id} aria-labelledby={`tier-${tier.id}`}>
+                      <h2 id={`tier-${tier.id}`} className={`font-display text-2xl font-semibold ${tier.tone}`}>
+                        {tier.label} <span className="text-base font-normal text-muted">({items.length})</span>
+                      </h2>
+                      <p className="text-sm text-muted">{tier.lead}</p>
+                      <ul className="mt-3 divide-y divide-line rounded-2xl border border-line">
+                        {items.map((p) => (
+                          <li key={p.id} className="flex items-start gap-3 p-4">
+                            {p.status === "new" ? (
+                              <input type="checkbox" checked={chosen.has(p.id)} onChange={() => flip(p.id)} aria-label={`Choose ${p.title} at ${p.company}`} className="mt-1 size-5 accent-[#0e1f2f]" />
+                            ) : (
+                              <Check aria-label="Approved" className="mt-1 size-5 text-[#1f7a4d]" />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <Link href={`/jobs/${encodeURIComponent(p.jobId)}`} className="font-semibold hover:underline">
+                                {p.title}
+                              </Link>
+                              <p className="text-sm text-muted">
+                                {p.company} · {p.place}
+                                <SupportTag support={support(p)} />
+                              </p>
+                              {p.reason ? <p className="mt-1 text-sm">{p.reason}</p> : null}
+                            </div>
+                            <span className={`font-display text-xl font-semibold tabular-nums ${tier.tone}`}>{p.score}</span>
+                            {p.status === "approved" ? (
+                              <button type="button" onClick={() => move("new", [p.id])} className="text-sm text-muted underline" disabled={busy !== ""}>
+                                Undo
+                              </button>
+                            ) : null}
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  );
+                })}
+                {chosen.size ? (
+                  <div className="sticky bottom-4 z-10 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-paper p-4 shadow-lg">
+                    <p className="font-medium">{chosen.size} chosen</p>
+                    <div className="flex gap-2">
+                      <button type="button" onClick={() => move("skipped")} disabled={busy !== ""} className={outline}>
+                        <X aria-hidden="true" className="size-4" />
+                        Skip
+                      </button>
+                      <button type="button" onClick={() => move("approved")} disabled={busy !== ""} className={primary}>
+                        <Check aria-hidden="true" className="size-4" />
+                        Approve
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+                {!waiting.length ? <p className="text-muted">No new jobs waiting for you. Press “Find jobs now”, or Auto Apply looks again tomorrow.</p> : null}
+              </>
+            ) : null}
 
-      {chosen.size ? (
-        <div className="sticky bottom-4 z-10 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-paper p-4 shadow-lg">
-          <p className="font-medium">{chosen.size} chosen</p>
-          <div className="flex gap-2">
-            <button type="button" onClick={() => move("skipped")} disabled={busy !== ""} className={outline}>
-              <X aria-hidden="true" className="size-4" />
-              Skip
-            </button>
-            <button type="button" onClick={() => move("approved")} disabled={busy !== ""} className={primary}>
-              <Check aria-hidden="true" className="size-4" />
-              Approve
-            </button>
+            {tab === "inbox" ? inbox ? <InboxPanel inbox={inbox} onRefresh={refresh} /> : <p className="text-muted">Your Apply Inbox couldn’t load just now. Refresh the page to try again.</p> : null}
+
+            {tab === "settings" ? (
+              editing ? (
+                <Setup
+                  agent={agent}
+                  defaults={defaults}
+                  onSaved={async () => {
+                    setEditing(false);
+                    await refresh();
+                  }}
+                />
+              ) : (
+                <>
+                  {profileReady ? <PilotPanel pilot={agent.answers.autopilot} status={pilot} accounts={Boolean(inbox?.accounts)} onSaved={refresh} /> : null}
+                  <section className="flex flex-col gap-3 rounded-2xl border border-line bg-surface p-5 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <h2 className="font-semibold">Your details and answers</h2>
+                      <p className="text-sm text-muted text-pretty">The jobs you want, your contact details, and answers employers often ask for: pay, relocating, and the equal-opportunity questions.</p>
+                    </div>
+                    <button type="button" onClick={() => setEditing(true)} className={outline}>
+                      Edit
+                    </button>
+                  </section>
+                  <ExtensionBox initiallyOn={extensionOn} />
+                </>
+              )
+            ) : null}
           </div>
-        </div>
-      ) : null}
+        </>
+      )}
+    </div>
+  );
+}
 
-      {!picks.some((p) => p.status === "new" || p.status === "approved") && agent && !editing ? (
-        <p className="text-muted">Nothing waiting for you. Press “Find jobs now”, or Auto Apply looks again tomorrow.</p>
-      ) : null}
+const SUPPORT: Record<Support, { text: string; tone: string }> = {
+  auto: { text: "Can send automatically", tone: "bg-[#1f7a4d]/12 text-[#1f7a4d]" },
+  new: { text: "Will try to send", tone: "bg-ink/8 text-ink" },
+  often: { text: "May need you to finish", tone: "bg-signal/20 text-signal-ink" },
+  you: { text: "You finish this one", tone: "bg-signal/20 text-signal-ink" },
+};
+const SupportTag = ({ support }: { support: Support | null }) => (support ? <span className={`ms-2 inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${SUPPORT[support].tone}`}>{SUPPORT[support].text}</span> : null);
 
-      <CloudPanel picks={picks} cloud={cloud} accounts={Boolean(inbox?.accounts)} onRefresh={refresh} />
-
-      {agent && inbox && !inbox.accounts ? <NeedAccounts picks={picks} onAllowed={refresh} /> : null}
-
-      <Results busyIds={new Set(cloud.filter((c) => c.status !== "needs_you" && c.status !== "failed" && c.status !== "cancelled").map((c) => c.pickId))} picks={picks.filter((p) => DONE.includes(p.status))} onApplied={async (id) => {
-        const r = await appliedThere(id);
-        if (r.ok) {
-          setPicks((ps) => ps.map((p) => (p.id === id ? { ...p, status: "submitted", note: "You applied on the employer’s site." } : p)));
-          await refresh();
-        }
-      }} />
-
-      {agent ? <ExtensionBox initiallyOn={extensionOn} /> : null}
+function Tabs({ tab, tabs, onTab }: { tab: Tab; tabs: { id: Tab; label: string; n: number }[]; onTab: (t: Tab) => void }) {
+  const move = (e: React.KeyboardEvent, i: number) => {
+    const to = e.key === "ArrowRight" ? i + 1 : e.key === "ArrowLeft" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : null;
+    if (to === null) return;
+    e.preventDefault();
+    const t = tabs[(to + tabs.length) % tabs.length].id;
+    onTab(t);
+    document.getElementById(`tab-${t}`)?.focus();
+  };
+  return (
+    <div role="tablist" aria-label="Auto Apply" className="grid grid-cols-2 gap-1 rounded-2xl bg-ink-soft p-1 sm:grid-cols-4">
+      {tabs.map((t, i) => (
+        <button
+          key={t.id}
+          id={`tab-${t.id}`}
+          type="button"
+          role="tab"
+          aria-selected={tab === t.id}
+          aria-controls="agent-panel"
+          tabIndex={tab === t.id ? 0 : -1}
+          onClick={() => onTab(t.id)}
+          onKeyDown={(e) => move(e, i)}
+          className={`min-h-11 rounded-xl px-3 text-sm font-semibold ${tab === t.id ? "bg-paper text-ink shadow-sm" : "text-muted hover:text-ink"}`}
+        >
+          {t.label}
+          {t.n ? <span className="ms-1.5 font-normal tabular-nums">{t.n}</span> : null}
+        </button>
+      ))}
     </div>
   );
 }
@@ -296,7 +398,7 @@ export function AgentView({ initialAgent, initialPicks, initialSummary, initialC
 const day = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
 /** Step 5: what the agent's applications have done, and the follow-ups due now (db/072). */
-function Applications({ summary, onChange }: { summary: AgentSummary; onChange: () => Promise<void> }) {
+function Sent({ summary, onChange }: { summary: AgentSummary; onChange: () => Promise<void> }) {
   const stats = [
     { n: summary.week, label: "sent this week" },
     { n: summary.replies, label: summary.replies === 1 ? "reply" : "replies" },
@@ -307,7 +409,7 @@ function Applications({ summary, onChange }: { summary: AgentSummary; onChange: 
     <section aria-labelledby="apps-h" className="rounded-2xl border border-line bg-surface p-5">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 id="apps-h" className="font-display text-xl font-semibold">
-          Your applications
+          After applying
         </h2>
         <Link href="/tracker" className="text-sm font-medium text-signal-ink hover:underline">
           All {summary.total} in your tracker
@@ -438,68 +540,6 @@ function NeedAccounts({ picks, onAllowed }: { picks: Pick[]; onAllowed: () => Pr
           {error}
         </p>
       ) : null}
-    </section>
-  );
-}
-
-function Results({ picks, busyIds, onApplied }: { picks: Pick[]; busyIds: Set<string>; onApplied: (id: string) => void }) {
-  if (!picks.length) return null;
-  const label: Record<string, string> = { ready: "Not sent yet: apply on their site", submitted: "Sent", needs_you: "Needs you", failed: "Didn’t work" };
-  const tone: Record<string, string> = { ready: "text-signal-ink", submitted: "text-[#1f7a4d]", needs_you: "text-[#2c5585]", failed: "text-[#b42318]" };
-  return (
-    <section id="results" aria-labelledby="done-h" className="scroll-mt-24">
-      <h2 id="done-h" className="font-display text-2xl font-semibold">
-        What Auto Apply did
-      </h2>
-      <ul className="mt-3 divide-y divide-line rounded-2xl border border-line">
-        {picks.map((p) => (
-          <li key={p.id} className="p-4">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <Link href={`/jobs/${encodeURIComponent(p.jobId)}`} className="font-semibold hover:underline">
-                {p.title} <span className="font-normal text-muted">· {p.company}</span>
-              </Link>
-              <span className={`text-sm font-semibold ${tone[p.status]}`}>{p.status !== "ready" ? label[p.status] : busyIds.has(p.id) ? "With Rolearch’s server" : extensionReady(p.applyUrl) ? "Not sent yet: send with the extension" : label.ready}</span>
-            </div>
-            {p.note ? <p className="mt-1 text-sm text-muted">{p.note}</p> : null}
-            {p.afterScore !== null ? (
-              <p className="mt-1 text-sm">
-                Resume match {p.beforeScore} → <strong>{p.afterScore}</strong>/100
-              </p>
-            ) : null}
-            <div className="mt-2 flex flex-wrap gap-3 text-sm">
-              {p.status === "ready" && p.applyUrl ? (
-                <a href={p.applyUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-semibold text-signal-ink underline">
-                  {isWorkday(p.applyUrl) ? "Open on Workday" : "Apply on their site"} <ArrowUpRight aria-hidden="true" className="size-3.5" />
-                </a>
-              ) : null}
-              {p.status === "needs_you" ? (
-                <Link href={`/jobs/${encodeURIComponent(p.jobId)}/apply`} className="font-semibold text-signal-ink underline">
-                  Answer and send
-                </Link>
-              ) : null}
-              {p.resumeVersionId ? (
-                <Link href="/account/resumes" className="underline">
-                  Tailored resume
-                </Link>
-              ) : null}
-              {p.status === "ready" ? (
-                <button type="button" onClick={() => onApplied(p.id)} className="underline">
-                  I applied
-                </button>
-              ) : null}
-            </div>
-            {p.coverLetter ? (
-              <details className="mt-2 text-sm">
-                <summary className="cursor-pointer font-medium">Cover letter</summary>
-                <p className="mt-2 whitespace-pre-line text-muted">{p.coverLetter}</p>
-                <button type="button" onClick={() => navigator.clipboard.writeText(p.coverLetter)} className="mt-2 underline">
-                  Copy
-                </button>
-              </details>
-            ) : null}
-          </li>
-        ))}
-      </ul>
     </section>
   );
 }

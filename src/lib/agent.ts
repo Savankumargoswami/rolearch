@@ -454,6 +454,14 @@ export async function runAgent(db: Db, userId: string, email: string): Promise<{
         },
       ];
     });
+  // Where each one is applied for, so the list can say whether Rolearch can send it.
+  await Promise.all(
+    rows.map(async (r) => {
+      if (r.on_rolearch) return;
+      const full = await getJob(r.job_id).catch(() => null);
+      r.apply_url = clip(full?.applyUrl || full?.jobUrl || r.apply_url, 1000);
+    }),
+  );
   if (rows.length) {
     const { error } = await db.from("agent_picks").upsert(rows, { onConflict: "user_id,job_id", ignoreDuplicates: true });
     if (error) {

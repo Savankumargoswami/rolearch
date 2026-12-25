@@ -13,7 +13,7 @@ export const metadata: Metadata = {
 const PRINCIPLES = [
   {
     title: "Real jobs, from the source",
-    body: "Jobs come from employers' own career sites and hiring systems, refreshed daily, plus jobs verified employers post on Rolearch. No staffing-agency reposts. You apply on the employer's own page or with your Rolearch profile.",
+    body: "Jobs come from employers' own career sites and hiring systems, refreshed daily, plus jobs verified employers post on Rolearch. No staffing-agency reposts. You can apply on the employer's own page, with your Rolearch profile, or let Auto Apply do it: it fills in the employer's form and sends it where the employer's site allows that. Some employers ask for a person, and you finish those yourself.",
   },
   {
     title: "Evidence, not keywords",

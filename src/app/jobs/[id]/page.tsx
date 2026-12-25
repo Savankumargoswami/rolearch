@@ -2,7 +2,7 @@ import { ArrowLeft, ArrowUpRight, Check, CircleDashed, GraduationCap, Minus } fr
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { after } from "next/server";
+import { after, connection } from "next/server";
 import { cache, Suspense, ViewTransition } from "react";
 import { ApplyButton } from "@/components/apply-button";
 import { CompanyLogo } from "@/components/company-logo";
@@ -13,7 +13,7 @@ import { breadcrumbs, JsonLd } from "@/components/json-ld";
 import { JobRow } from "@/components/job-row";
 import { MatchRing } from "@/components/match-ring";
 import { CountedLink, ExternalApply, TrackButton } from "@/components/track-button";
-import { getJob, getJobFeed, getJobText, jobIsGone, similarJobs } from "@/data/db";
+import { getJob, getJobText, jobIsGone, similarJobs } from "@/data/db";
 import { freeResources, hasResources } from "@/data/learning";
 import { FreeLearningCard } from "@/components/free-learning";
 import type { Job } from "@/data/types";
@@ -33,13 +33,13 @@ import { createClient } from "@/lib/supabase/server";
 // The ATS check's actions run here: reading a resume and tailoring it take 20-40 seconds each.
 export const maxDuration = 120;
 
-// Pages for current jobs are built ahead; a job added later is rendered on its first visit.
-// The personal parts (match, missing skills, ATS check) stream in per visitor.
-export async function generateStaticParams() {
-  return (await getJobFeed()).jobs.slice(0, 300).map((j) => ({ id: j.id }));
-}
+// Rendered on each visit and never stored. There are about 2M job pages and most are opened once (by a crawler), so
+// keeping a copy of each cost more than anything else on the Vercel bill (ISR writes) and was almost never read back.
+// The lookups behind the page are index-only, and waiting for them first is what lets a closed job answer a real 404.
+export const instant = false;
 
 export async function generateMetadata({ params }: PageProps<"/jobs/[id]">): Promise<Metadata> {
+  await connection();
   const { id } = await params;
   const job = await getJob(id);
   if (!job) {
@@ -239,6 +239,7 @@ const viewerMatch = cache(async (id: string): Promise<ViewerMatch> => {
 export default async function JobPage({ params }: PageProps<"/jobs/[id]">) {
   // A closed or unknown job answers a real 404 so search engines drop it; this runs before the page starts
   // streaming (a notFound() inside the stream still answers 200). A failed lookup never counts as gone.
+  await connection();
   if (await jobIsGone((await params).id).catch(() => false)) notFound();
   return (
     <Suspense fallback={<div className="mx-auto h-[70vh] max-w-6xl animate-pulse px-4 pt-10 sm:px-6" aria-hidden="true" />}>

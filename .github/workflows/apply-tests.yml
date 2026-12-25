@@ -1,0 +1,49 @@
+# Auto Apply's own checks, whenever the code that fills or sends applications changes: the rules, and filling forms of
+# many shapes in a real browser. No secrets, no AI, nothing sent anywhere. (The whole journey with AI and staging is
+# worker/tests/practice/run.py, run by hand before a release.)
+name: Auto Apply tests
+
+on:
+  push:
+    paths: &paths
+      - "extension/fill.js"
+      - "src/lib/apply-site.ts"
+      - "src/lib/self-id.ts"
+      - "scripts/apply-rules.mts"
+      - "worker/rolearch_worker/**"
+      - "worker/tests/test_apply_forms.py"
+      - "worker/requirements*.txt"
+      - ".github/workflows/apply-tests.yml"
+  pull_request:
+    paths: *paths
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  rules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run test:apply-rules
+  forms:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements-cloud.txt
+      - run: playwright install --with-deps chromium
+      - run: python -m unittest tests.test_apply_forms -v

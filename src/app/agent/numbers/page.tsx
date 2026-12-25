@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { ASKS_PERSON, historyFrom, siteOf } from "@/lib/apply-site";
+import { siteResults } from "@/lib/apply-support";
 import { service } from "@/lib/extension-fill";
 import { requireMember } from "@/lib/require-member";
 import { createClient } from "@/lib/supabase/server";
@@ -48,7 +50,7 @@ const GROUPS: { title: string; rows: { key: keyof Numbers & string; label: strin
   },
 ];
 const PROBLEM: Record<string, string> = {
-  captcha: "Robot check", blocked: "Site turned the server away", sign_in: "Sign-in or account", questions: "Question only the member can answer", fields: "Field it couldn’t fill", stuck: "Page didn’t move on", no_form: "No form found",
+  captcha: "Robot check", human_code: "Emailed code to confirm a person", blocked: "Site turned the server away", sign_in: "Sign-in or account", questions: "Question only the member can answer", fields: "Field it couldn’t fill", stuck: "Page didn’t move on", no_form: "No form found",
   unsupported: "Site it doesn’t apply on", closed: "Job closed", duplicate: "Already sent", changed: "Form changed", verify: "Verification email didn’t arrive", rejected: "Employer’s page showed an error", unconfirmed: "Not confirmed", broke: "Broke 3 times", already: "Already applied there", sent_early: "Site sent it from “Next”",
 };
 
@@ -76,6 +78,16 @@ async function Numbers({ searchParams }: { searchParams: Promise<{ days?: string
   if (!data) return <p className="mt-6 text-muted">The numbers aren’t available. Run db/077_apply_engine.sql first.</p>;
   const m = data as Numbers;
   const queue = Object.entries(m.queue);
+  const results = await siteResults();
+  const since = new Date(new Date().getTime() - days * 86_400_000).toISOString();
+  const sites = new Map<string, { system: string; tries: number; sent: number; person: number }>();
+  for (const r of results.filter((x) => x.at >= since)) {
+    const s = siteOf(r.urls[0] ?? "");
+    if (!s) continue;
+    const row = sites.get(s.site) ?? { system: s.system || "Own site", tries: 0, sent: 0, person: 0 };
+    sites.set(s.site, { ...row, tries: row.tries + 1, sent: row.sent + Number(r.status === "sent"), person: row.person + Number(r.status === "needs_you" && ASKS_PERSON.includes(r.problem)) });
+  }
+  const verdict = historyFrom(results).sites;
 
   return (
     <>
@@ -125,6 +137,29 @@ async function Numbers({ searchParams }: { searchParams: Promise<{ days?: string
             ))}
           </tbody>
         </table>
+      </section>
+
+      <section className="mt-8 overflow-x-auto">
+        <h2 className="font-semibold">By employer</h2>
+        <p className="mt-1 max-w-[65ch] text-sm text-muted">Automatic applying starts with sites it has sent on, and leaves out ones that asked for a person in the last 30 days.</p>
+        <table className="mt-3 w-full min-w-[36rem] text-sm tabular-nums">
+          <thead className="text-left text-muted">
+            <tr>{["Employer’s site", "System", "Finished", "Confirmed", "Asked for a person", "Now"].map((h) => <th key={h} scope="col" className="border-b border-line py-2 pe-4 font-medium">{h}</th>)}</tr>
+          </thead>
+          <tbody>
+            {[...sites].sort((a, b) => b[1].tries - a[1].tries).slice(0, 60).map(([site, s]) => (
+              <tr key={site} className="border-b border-line">
+                <th scope="row" className="py-2 pe-4 text-left font-medium">{site}</th>
+                <td className="py-2 pe-4">{s.system}</td>
+                <td className="py-2 pe-4">{s.tries}</td>
+                <td className="py-2 pe-4">{s.sent}</td>
+                <td className="py-2 pe-4">{s.person}</td>
+                <td className="py-2 pe-4">{verdict[site] === "auto" ? "Sends" : verdict[site] === "you" ? "Left to members" : "Still trying"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {sites.size ? null : <p className="py-2 text-sm text-muted">Nothing yet.</p>}
       </section>
 
       <div className="mt-8 grid gap-8 sm:grid-cols-2">

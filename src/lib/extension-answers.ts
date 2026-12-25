@@ -13,6 +13,7 @@ import { fromProfile } from "@/lib/ats-doc";
 import { accountFor } from "@/lib/profile";
 import type { Who } from "@/lib/resume-tools";
 import { sameJob } from "@/lib/extension-fill";
+import { selfIdAnswer, selfIdKind } from "@/lib/self-id";
 
 type Db = Who["db"];
 const MODEL = "claude-sonnet-5-5";
@@ -120,9 +121,18 @@ export async function answerQuestions(
     if (!o || response.stop_reason === "refusal") return { ok: false, message: "Couldn’t answer the other questions. Answer them yourself." };
     const byId = new Map(questions.map((q) => [q.id, q]));
     const answers: Answer[] = [];
+    // The member's own answers to equal-opportunity questions: saved in their details, or given on an earlier form.
+    const known = new Set((a?.learned ?? []).map((l) => selfIdKind(l.q)));
+    for (const [kind, v] of [["race", a?.race], ["gender", a?.gender], ["veteran", a?.veteran], ["disability", a?.disability]] as const) if (v) known.add(kind);
     for (const x of o.answers) {
       const q = byId.get(x.id);
       if (!q || ASKS_IF_AI.test(q.label)) continue;
+      const about = selfIdKind(q.label, q.options);
+      if (about && !known.has(about)) {
+        const v = selfIdAnswer(q.options, [], false);
+        if (v.length) answers.push(q.kind === "multi" ? { id: q.id, value: "", values: v } : { id: q.id, value: v[0], values: [] });
+        continue;
+      }
       // Choices must be one of the form's own options.
       if (q.kind === "choice") {
         const v = q.options.find((opt) => opt === x.value.trim()) ?? q.options.find((opt) => opt.toLowerCase() === x.value.trim().toLowerCase());

@@ -20,7 +20,7 @@ const FAQ = [
   },
   {
     q: "What does the Auto Apply plan do?",
-    a: "Everything in Premium, plus Auto Apply. Each day it ranks new jobs against your real experience as strong match, 50-50 or long shot. For each one you approve it tailors your resume and writes a cover letter (up to 150 a month), sends it for you if the job is posted on Rolearch, and on other sites the browser extension fills the whole form while you press Submit. A week later it reminds you to follow up, with a note written for you.",
+    a: "Everything in Premium, plus Auto Apply. Each day it ranks new jobs against your real experience as strong match, 50-50 or long shot. For each one you approve it tailors your resume and writes a cover letter (up to 150 a month) and fills in the employer’s form. It sends the application where the employer’s site allows that, after you approve it or automatically if you turn that on. Some employers ask for a person, for example with a CAPTCHA: those come back to you, and the browser extension fills in the form while you do the last step. A week later it reminds you to follow up, with a note written for you.",
   },
   {
     q: "Can I cancel anytime?",

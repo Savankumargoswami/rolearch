@@ -32,9 +32,11 @@ class NeedsYou(Exception):
     """Something only the member can do (a robot check, a site that blocks, an account problem). `before`: stopped
     before anything was sent to the site (no account was made)."""
 
-    def __init__(self, message: str, before: bool = False) -> None:
+    def __init__(self, message: str, before: bool = False, code: str = "") -> None:
         super().__init__(message)
         self.before = before
+        if code:
+            self.code = code  # why, for cloud_applies.problem
 
 
 def is_workday(url: str) -> bool:
@@ -215,34 +217,86 @@ def _error(page) -> str:
     )
 
 
+APPLY = "[data-automation-id=adventureButton]"
+MANUALLY = "[data-automation-id=applyManually], a:has-text('Apply Manually'), button:has-text('Apply Manually')"
+STARTED = "input[type=password], [data-automation-id=bottom-navigation-next-button], [data-automation-id=signInLink], [data-automation-id=createAccountLink]"
+GONE = re.compile(r"page you are looking for doesn.t exist|no longer (available|accepting|open|posted)|job (posting )?(has been|is) (closed|filled|removed)|position (has been|is) (closed|filled)", re.I)
+
+
+def _wait_for(page, sel: str, seconds: int = 25) -> bool:
+    """Workday draws its pages with its own script, after the page itself has loaded: wait until one of these shows, or
+    the site says the job is gone or turns this browser away."""
+    for _ in range(seconds * 2):
+        if _shown(page, sel):
+            return True
+        if _shown(page, "[data-automation-id=errorContainer]") or _blocked(page):
+            return False
+        time.sleep(0.5)
+    return False
+
+
+def _decline_cookies(page) -> None:
+    """The cookie notice covers the page's buttons: answer it with Decline."""
+    if _shown(page, "[data-automation-id=legalNoticeDeclineButton]"):
+        try:
+            _vis(page, "[data-automation-id=legalNoticeDeclineButton]").click(timeout=5_000)
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def start_application(page, url: str) -> None:
     """From the job page to the start of the application: Apply, then Apply Manually."""
     page.goto(url, wait_until="domcontentloaded", timeout=45_000)
-    _settle(page)
+    _wait_for(page, f"{APPLY}, {MANUALLY}, {STARTED}")
     if _blocked(page):
-        raise NeedsYou("This employer's site blocks automated browsers, so only you can apply there. Use the browser extension.")
-    if _shown(page, "[data-automation-id=adventureButton]"):
-        _press(page, "[data-automation-id=adventureButton]")
-        _settle(page)
-    for sel in ("[data-automation-id=applyManually]", "a:has-text('Apply Manually')", "button:has-text('Apply Manually')"):
-        if _shown(page, sel):
-            _press(page, sel)
-            _settle(page)
-            break
+        raise NeedsYou("This employer's site blocks automated browsers, so only you can apply there. Use the browser extension.", code="blocked")
+    if _shown(page, "[data-automation-id=errorContainer]"):
+        shown = read(page, "() => [...document.querySelectorAll('[data-automation-id=errorContainer]')].map(e => e.innerText).join(' ')")
+        if GONE.search(shown):
+            raise NeedsYou("The employer has taken this job down, so there’s nothing to apply to.", code="closed")
+    _settle(page, 5_000)
+    _decline_cookies(page)
+    if _shown(page, APPLY):
+        _press(page, APPLY)
+        _wait_for(page, f"{MANUALLY}, {STARTED}")
+    if _shown(page, MANUALLY):
+        _press(page, MANUALLY)
+        _wait_for(page, STARTED)
+        _settle(page, 5_000)
+    if _blocked(page):
+        raise NeedsYou("This employer's site blocks automated browsers, so only you can apply there. Use the browser extension.", code="blocked")
 
 
 def on_sign_in(page) -> bool:
     return _shown(page, "input[type=password]")
 
 
+VERIFY = re.compile(r"verif|confirm|activate|check your (e-?mail|inbox)", re.I)
+
+
+def _wait_answer(page, creating: bool = False, seconds: int = 20) -> None:
+    """After Sign In or Create Account: wait for the site's answer (the application, a message, a robot check)."""
+    for _ in range(seconds * 2):
+        if _shown(page, "[data-automation-id=bottom-navigation-next-button]") or _error(page) or _robot_check(page):
+            return
+        if creating and VERIFY.search(read(page, "() => (document.body ? document.body.innerText : '').slice(0, 3000)")) and not _shown(page, "input[data-automation-id=verifyPassword]"):
+            return
+        time.sleep(0.5)
+
+
 def sign_in(page, login: str, password: str) -> None:
-    if _shown(page, "[data-automation-id=signInLink]") and not _shown(page, "input[type=password]"):
+    # The site may open on Create Account (it has password boxes too): go to its Sign In form first.
+    if _shown(page, "[data-automation-id=signInLink]") and (not _shown(page, "input[type=password]") or _shown(page, "input[data-automation-id=verifyPassword]")):
         _press(page, "[data-automation-id=signInLink]")
-        _settle(page, 6_000)
+        _wait_for(page, "[data-automation-id=signInSubmitButton]", 10)
+        _settle(page, 3_000)
     _vis(page, "input[data-automation-id=email], input[type=email]").fill(login)
     _vis(page, "input[data-automation-id=password], input[type=password]").fill(password)
-    _press(page, "[data-automation-id=signInSubmitButton], button:has-text('Sign In')")
-    _settle(page)
+    # By its own name first: the page's header has a "Sign In" button as well.
+    own = "[data-automation-id=signInSubmitButton]"
+    _press(page, own if _shown(page, own) else "form button:has-text('Sign In')" if _shown(page, "form button:has-text('Sign In')") else "button:has-text('Sign In')")
+    _wait_answer(page)
+    _settle(page, 5_000)
     if _robot_check(page):
         raise NeedsYou("This employer's site asked for a robot check at sign-in, so only you can finish this one. Your account is ready: see Your employer accounts.")
 
@@ -250,7 +304,8 @@ def sign_in(page, login: str, password: str) -> None:
 def create_account(page, login: str, password: str) -> None:
     if _shown(page, "[data-automation-id=createAccountLink]"):
         _press(page, "[data-automation-id=createAccountLink]")
-        _settle(page, 6_000)
+        _wait_for(page, "[data-automation-id=createAccountSubmitButton]", 10)
+        _settle(page, 3_000)
     if _robot_check(page):
         raise NeedsYou("This employer's site asks for a robot check to make an account, which only you can do. Use the browser extension.", before=True)
     _vis(page, "input[data-automation-id=email], input[type=email]").fill(login)
@@ -263,14 +318,16 @@ def create_account(page, login: str, password: str) -> None:
             box.first.check(timeout=5_000)
         except Exception:  # noqa: BLE001
             box.first.check(timeout=5_000, force=True)
-    _press(page, "[data-automation-id=createAccountSubmitButton], button:has-text('Create Account')")
-    _settle(page)
+    own = "[data-automation-id=createAccountSubmitButton]"
+    _press(page, own if _shown(page, own) else "button:has-text('Create Account')")
+    _wait_answer(page, creating=True)
+    _settle(page, 5_000)
     if _robot_check(page):
         raise NeedsYou("This employer's site asked for a robot check to make the account, which only you can do. Use the browser extension.")
     err = _error(page)
     if err and re.search(r"already|exists|in use", err, re.I):
         raise NeedsYou("An account with your Apply Inbox address is already on this employer's site, but Rolearch doesn't have its password. Sign in there yourself (use “Forgot password”; the email arrives in your Apply Inbox).")
-    if err:
+    if err and not VERIFY.search(re.sub(r"confirm(ation)? (your )?password|verify (new |your )?password", "", err, flags=re.I)):
         raise NeedsYou(f"The employer's site didn't accept the new account ({err[:120]}). Use the browser extension.")
 
 
@@ -318,7 +375,8 @@ def get_signed_in(page, db, user_id: str, url: str, log) -> str:
             log("signed in", site)
             return str(acct["id"])
         page.reload(wait_until="domcontentloaded")
-        _settle(page)
+        _wait_for(page, STARTED)
+        _settle(page, 5_000)
     else:
         password = new_password()
     started = time.time()
@@ -352,7 +410,8 @@ def get_signed_in(page, db, user_id: str, url: str, log) -> str:
         finally:
             v.close()
         page.goto(back, wait_until="domcontentloaded", timeout=45_000)
-        _settle(page)
+        _wait_for(page, STARTED)  # drawn a moment after it loads: an empty page isn't "signed in"
+        _settle(page, 5_000)
     elif mail["codes"]:
         use_code(page, mail["codes"][0])
     log("verified", site)

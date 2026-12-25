@@ -120,7 +120,7 @@ export const EMPLOYER_FEATURES: Feature[] = [
 
 /** What isn't part of Rolearch, so descriptions stay accurate. */
 export const NOT_OFFERED = [
-  "Automatic application submission (you always apply on the employer's site or with your Rolearch profile)",
+  "Automatic submission to every employer: some sites ask for a person (a CAPTCHA, for example), and Auto Apply hands those back to you",
   "Anonymous company reviews",
   "Guarantees of interviews, ATS results or job offers: fit scores are estimates to guide decisions",
 ];
@@ -144,7 +144,7 @@ export const FAQ: { q: string; a: string }[] = [
   },
   {
     q: "How do I apply for jobs with Rolearch?",
-    a: "Jobs posted on Rolearch are applied for with your Rolearch profile, and the employer sees your job-fit report and skill-test results. For other jobs, Rolearch links you to the employer's own application page. Either way, the application manager tracks every application, deadline, interview and follow-up. Rolearch never submits applications automatically.",
+    a: "Jobs posted on Rolearch are applied for with your Rolearch profile, and the employer sees your job-fit report and skill-test results. For other jobs, you can apply on the employer's own page yourself, or use Auto Apply (a paid plan): it fills in the employer's form and sends it where the employer's site allows that, after you approve it or automatically if you turn that on. Some employers ask for a person, and you finish those yourself. Either way, the application manager tracks every application, deadline, interview and follow-up.",
   },
   {
     q: "How is Rolearch different from resume builders and job trackers such as Teal, Jobscan or Huntr?",

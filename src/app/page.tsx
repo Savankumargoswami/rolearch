@@ -40,7 +40,7 @@ const AGENT_STEPS = [
   { title: "Tell it what you want", body: "Roles, places, remote or not, and your minimum pay. It reads your resume for the rest." },
   { title: "Every day, new jobs in three groups", body: "Strong match, 50-50 and long shot, with the reason for each, judged from your real experience." },
   { title: "Approve the ones you want", body: "For each, it tailors your resume and writes a cover letter, never inventing skills." },
-  { title: "It applies, or fills the form", body: "Jobs posted on Rolearch are sent for you. On other sites, the extension fills the whole form and you press Submit." },
+  { title: "It applies, or fills the form", body: "It fills in the employer’s form and sends it where the site allows that. If a site asks for a person, the extension fills in the form and you do the last step." },
   { title: "It reminds you to follow up", body: "No reply after a week? You get a nudge with a short note written for you." },
 ];
 
@@ -283,8 +283,8 @@ export default async function Home() {
               Fewer, better applications, done for you
             </h2>
             <p className="mt-4 max-w-[48ch] text-lg text-muted text-pretty">
-              Auto Apply reads every new job against your real experience, prepares each application you approve and fills the forms. You stay the one who
-              says yes and presses Submit.
+              Auto Apply reads every new job against your real experience, writes your resume and cover letter, and fills in the employer&apos;s form. It
+              sends the ones you approve where the employer&apos;s site allows it. Some ask for a person, and those come back to you to finish.
             </p>
             <div className="mt-6 flex flex-wrap items-center gap-3">
               <Link

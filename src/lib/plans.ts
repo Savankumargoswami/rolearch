@@ -40,7 +40,7 @@ export const PLANS: Plan[] = [
     id: "agent",
     name: "Auto Apply",
     price: 49.99,
-    blurb: "Auto Apply finds the jobs you fit, prepares each application and fills the forms. You approve and press Submit.",
+    blurb: "Auto Apply finds the jobs you fit, prepares each application, fills in the form and sends it where the employer’s site allows that.",
     highlights: [
       "Everything in Premium",
       "Ranks new jobs for you every day",

@@ -1,26 +1,67 @@
 "use client";
 
-import { ArrowUpRight, Check, Clock, Hand, Loader2, RotateCcw, TriangleAlert } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, Clock, Globe, Hand, Loader2, RotateCcw, Send, TriangleAlert } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { Pick } from "@/lib/agent";
+import { supportFor, type SiteHistory } from "@/lib/apply-site";
 import type { CloudApply } from "@/lib/cloud-apply";
 import { extensionReady, serverReady, WAITING_NOTE, WORKING_NOTE } from "@/lib/cloud-hosts";
-import { queueCloudAction } from "./actions";
+import { approveCloudAction, queueCloudAction } from "./actions";
+import { CloudItem, missingOf } from "./cloud-view";
 
-// Live progress on /agent: every job Auto Apply has taken on, in one list. What it is doing now, what is next in line,
-// and how each one ended (sent, waiting for the member, or stopped and why). The page asks again every few seconds
-// while something is moving.
+// "Applications" on /agent: every job Auto Apply has taken on, once each, in groups by what happens next. A row says
+// where the application stands, what is missing and the one thing to press; everything else is under "Details". The
+// page asks again every few seconds while something is moving.
 
-type Kind = "working" | "line" | "you" | "stopped" | "check" | "sent" | "closed" | "unsent";
-type Item = { id: string; title: string; company: string; kind: Kind; label: string; detail: string; since: string; steps: CloudApply["steps"]; url: string; link: { href: string; text: string } | null; retry: boolean };
+type Group = "working" | "you" | "finish" | "start" | "line" | "check" | "sent" | "closed";
+type Row = {
+  p: Pick;
+  c?: CloudApply;
+  group: Group;
+  status: string;
+  why: string;
+  missing: string[];
+  /** How far it got, for the ones being worked on: 0 resume, 1 form, 2 sending. */
+  stage: number;
+  doing: string;
+  since: string;
+  /** Another try by Rolearch is safe: nothing was sent. */
+  retry: boolean;
+};
 
-// Rolearch stopped these before pressing Submit, so nothing was sent and another try is safe. The other "needs_you"
-// ones need the member (sign-in, robot check): the extension.
-const STOPPED_EARLY = ["changed", "fields", "no_form"];
-export const canRetry = (c: CloudApply) => c.status === "failed" || c.status === "cancelled" || (c.status === "needs_you" && STOPPED_EARLY.includes(c.problem));
+const GROUPS: { id: Group; title: string; short: string; lead: string; tone: string }[] = [
+  { id: "working", title: "Applying now", short: "applying now", lead: "", tone: "text-ink" },
+  { id: "you", title: "Needs your answer", short: "need your answer", lead: "Nothing is sent until you do this.", tone: "text-[#2c5585]" },
+  { id: "finish", title: "Not sent: finish in your browser", short: "to finish yourself", lead: "Rolearch’s server couldn’t send these. Open one, and the browser extension fills in the form; you do the last step.", tone: "text-[#b42318]" },
+  { id: "start", title: "Ready, not started", short: "not started", lead: "The resume and cover letter are written.", tone: "text-signal-ink" },
+  { id: "line", title: "Next in line", short: "in line", lead: "These start by themselves. You can close this page.", tone: "text-muted" },
+  { id: "check", title: "Submit pressed, not confirmed", short: "not confirmed", lead: "The employer’s page didn’t say it arrived. Watch your Apply Inbox before applying again.", tone: "text-signal-ink" },
+  { id: "sent", title: "Applied", short: "applied", lead: "", tone: "text-[#1f7a4d]" },
+  { id: "closed", title: "Nothing to do", short: "closed", lead: "", tone: "text-muted" },
+];
+const ICON = { working: Loader2, you: Hand, finish: Globe, start: Send, line: Clock, check: TriangleAlert, sent: Check, closed: Check };
 
+// Why the server stopped, short enough to read down a list. Rolearch's full note is under Details.
+const WHY: Record<string, string> = {
+  captcha: "The employer asked for a robot check (CAPTCHA).",
+  human_code: "Everything was filled in. The employer then emailed a code to check you’re a person.",
+  blocked: "This employer blocks automated browsers.",
+  sign_in: "The employer’s site needs you to sign in.",
+  verify: "The employer’s verification email didn’t arrive in time.",
+  no_form: "Rolearch couldn’t find the application form.",
+  stuck: "The employer’s page wouldn’t go to the next step.",
+  fields: "Some boxes couldn’t be filled in.",
+  changed: "The employer’s form changed after it was filled in.",
+  rejected: "Submit was pressed, but the employer’s page didn’t accept it.",
+  unsupported: "This employer takes applications in a way Rolearch can’t use.",
+  broke: "Something went wrong after 3 tries.",
+};
 /** Handed back, but there is nothing for the member to do. */
 const NOTHING_TO_DO: Record<string, string> = { closed: "Job closed", duplicate: "Already sent", already: "Already applied" };
+// Stopped before Submit was pressed, so another try is safe. The rest need the member in their own browser.
+const STOPPED_EARLY = ["changed", "fields", "no_form", "stuck", "verify"];
+const canRetry = (c: CloudApply) => c.status === "failed" || c.status === "cancelled" || (c.status === "needs_you" && STOPPED_EARLY.includes(c.problem));
 
 // What Rolearch's browser did, in the member's words. Events not listed here are for the logs only.
 const STEP: Record<string, string> = {
@@ -39,71 +80,91 @@ const STEP: Record<string, string> = {
   needs_you: "Stopped and handed it to you",
   failed: "Stopped: it didn’t work",
 };
+const DOING: Record<string, string> = { ...STEP, look: "Reading the employer’s page", verify_wait: "Waiting for the employer’s verification email", page: "Filling in the next page" };
 
-const base = (p: Pick, c?: CloudApply) => ({ id: p.id, title: p.title, company: p.company, since: "", steps: c?.steps ?? [], url: p.applyUrl, link: null, retry: false });
-
-function itemFor(p: Pick, c: CloudApply | undefined, accounts: boolean, preparing: string): Item | null {
-  const b = base(p, c);
-  if (p.id === preparing || (p.status === "approved" && p.note === WORKING_NOTE)) return { ...b, kind: "working", label: "Writing your resume and cover letter", detail: "" };
-  if (p.status === "approved") return { ...b, kind: "line", label: p.note === WAITING_NOTE ? "In line" : "Approved, not started", detail: p.note === WAITING_NOTE ? "" : p.note || "Press “Prepare them” to start." };
-  if (c && c.status !== "cancelled") {
-    const since = [...c.steps].reverse().find((s) => s.event === "started")?.at ?? c.updatedAt;
-    const doing = [...c.steps.slice(c.steps.map((s) => s.event).lastIndexOf("started") + 1)].reverse().find((s) => STEP[s.event]);
-    switch (c.status) {
-      case "queued":
-        return { ...b, kind: "line", label: "In line for the employer’s form", detail: c.note };
-      case "filling":
-        return { ...b, kind: "working", label: "Filling in the employer’s form", detail: doing ? `${STEP[doing.event]}.` : "", since };
-      case "approved":
-        return { ...b, kind: "line", label: "Filled. In line to be sent", detail: "" };
-      case "submitting":
-        return { ...b, kind: "working", label: "Sending the application", detail: doing ? `${STEP[doing.event]}.` : "", since };
-      case "filled":
-        return { ...b, kind: "you", label: c.problem === "questions" || c.partial ? "Waiting for your answer" : "Filled. Waiting for you to approve", detail: c.note || "Not sent yet.", link: { href: "#cloud", text: c.problem === "questions" || c.partial ? "Answer it" : "Check and approve" } };
-      case "sent":
-        return { ...b, kind: "sent", label: "Applied", detail: c.note };
-      case "unconfirmed":
-        return { ...b, kind: "check", label: "Submit pressed, not confirmed", detail: c.note };
-      case "failed":
-        return { ...b, kind: "stopped", label: "Not sent: something went wrong", detail: c.note, retry: true };
-      case "needs_you":
-        if (NOTHING_TO_DO[c.problem]) return { ...b, kind: "closed", label: NOTHING_TO_DO[c.problem], detail: c.note };
-        return { ...b, kind: "stopped", label: c.problem === "rejected" ? "The employer’s site didn’t accept it" : "Stopped: not sent", detail: c.note, retry: canRetry(c) };
-    }
-  }
-  if (p.status === "submitted") return { ...b, kind: "sent", label: "Applied", detail: p.note };
-  if (p.status === "needs_you") return { ...b, kind: "you", label: "Waiting for you", detail: p.note, link: { href: `/jobs/${encodeURIComponent(p.jobId)}/apply`, text: "Answer and send" } };
-  if (p.status === "failed") return { ...b, kind: "stopped", label: "Not sent: something went wrong", detail: p.note };
-  if (p.status !== "ready") return null;
-  // Prepared, but Rolearch's server hasn't taken it on.
-  if (serverReady(p.applyUrl, accounts)) return { ...b, kind: "unsent", label: "Not sent: ready for Rolearch to fill", detail: "", link: { href: "#cloud", text: "Choose it below" } };
-  if (!accounts && serverReady(p.applyUrl, true)) return { ...b, kind: "unsent", label: "Not sent: this site needs an account", detail: "Rolearch hasn’t tried this one. It needs your OK to make accounts on employers’ sites.", link: { href: "#need-accounts", text: "Allow it" } };
-  return { ...b, kind: "unsent", label: extensionReady(p.applyUrl) ? "Not sent: use the browser extension" : "Not sent: apply on their site", detail: "Rolearch’s server can’t apply on this site." };
+/** The questions still open: the ones waiting for an answer, or the boxes the server named when it stopped. */
+function missing(c: CloudApply) {
+  const open = missingOf(c.answers).map((a) => a.label);
+  if (c.status === "filled") return open;
+  const named = /couldn’t fill: (.+?)\. Open/.exec(c.note)?.[1].split("; ") ?? [];
+  return [...new Set([...named, ...open])];
 }
 
-const ORDER: Kind[] = ["working", "you", "stopped", "check", "line", "sent", "unsent", "closed"];
-const TONE: Record<Kind, string> = { working: "text-ink", line: "text-muted", you: "text-[#2c5585]", stopped: "text-[#b42318]", check: "text-signal-ink", sent: "text-[#1f7a4d]", closed: "text-muted", unsent: "text-muted" };
-const ICON = { working: Loader2, line: Clock, you: Hand, stopped: TriangleAlert, check: TriangleAlert, sent: Check, closed: Check, unsent: Clock };
-const SHOWN = 8;
+function rowFor(p: Pick, c: CloudApply | undefined, preparing: string, history: SiteHistory): Row | null {
+  const b = { p, c, why: "", missing: [], stage: 0, doing: "", since: "", retry: false };
+  if (p.status === "submitted") return { ...b, group: "sent", status: "Applied", why: p.note };
+  if (p.id === preparing || (p.status === "approved" && p.note === WORKING_NOTE)) return { ...b, group: "working", status: "Applying now", doing: "Writing your resume and cover letter" };
+  if (p.status === "approved") return p.note === WAITING_NOTE ? { ...b, group: "line", status: "In line" } : null; // still under New jobs
+  if (c && c.status !== "cancelled") {
+    const from = c.steps.map((s) => s.event).lastIndexOf("started");
+    const since = c.steps[from]?.at ?? c.updatedAt;
+    const last = [...c.steps.slice(from + 1)].reverse().find((s) => DOING[s.event]);
+    switch (c.status) {
+      case "queued":
+        return { ...b, group: "line", status: "In line", why: c.note };
+      case "approved":
+        return { ...b, group: "line", status: "Filled in, sending next" };
+      case "filling":
+        return { ...b, group: "working", status: "Applying now", stage: 1, doing: last ? DOING[last.event] : "Opening the employer’s form", since };
+      case "submitting":
+        return { ...b, group: "working", status: "Applying now", stage: 2, doing: last ? DOING[last.event] : "Putting your approved answers in", since };
+      case "filled": {
+        const open = missing(c);
+        return { ...b, group: "you", status: open.length || c.partial ? (open.length === 1 ? "1 question for you" : `${open.length || "Some"} questions for you`) : "Check and approve", missing: open };
+      }
+      case "sent":
+        return { ...b, group: "sent", status: "Applied", why: "The employer confirmed it." };
+      case "unconfirmed":
+        return { ...b, group: "check", status: "Not confirmed" };
+      case "failed":
+        return { ...b, group: "finish", status: "Not sent", why: WHY.broke, retry: true };
+      case "needs_you":
+        if (NOTHING_TO_DO[c.problem]) return { ...b, group: "closed", status: NOTHING_TO_DO[c.problem], why: c.problem === "closed" ? "The employer isn’t taking applications any more." : c.note };
+        return { ...b, group: "finish", status: "Not sent", why: WHY[c.problem] ?? c.note, missing: c.problem === "fields" ? missing(c) : [], retry: canRetry(c) };
+    }
+  }
+  if (p.status === "needs_you") return { ...b, group: "you", status: "Needs your answer", why: p.note };
+  if (p.status === "failed") return { ...b, group: "finish", status: "Not sent", why: p.note };
+  if (p.status !== "ready") return null;
+  // Not started: this employer's site asked for a person last time, so it isn't started by itself. They can still try.
+  if (serverReady(p.applyUrl, true) && supportFor(p.applyUrl, history, true) === "you") return { ...b, group: "finish", status: "Not started", why: "This employer’s site asked for a person last time.", retry: true };
+  return serverReady(p.applyUrl, true) ? { ...b, group: "start", status: "Not started" } : { ...b, group: "finish", status: "Not sent", why: extensionReady(p.applyUrl) ? "Rolearch’s server can’t apply on this site." : "This employer only takes applications on its own site." };
+}
 
-const ago = (iso: string, now: number) => {
+const minutes = (iso: string, now: number) => {
   const m = Math.floor((now - new Date(iso).getTime()) / 60_000);
   return !iso || !now || m < 0 || m > 180 ? "" : m < 1 ? "just started" : `${m} min so far`;
 };
 
-export function ProgressPanel({ picks, cloud, accounts, preparing, pilotOn, onProgress, onRefresh }: { picks: Pick[]; cloud: CloudApply[]; accounts: boolean; preparing: string; pilotOn: boolean; onProgress: () => Promise<boolean>; onRefresh: () => Promise<void> }) {
-  const [all, setAll] = useState(false);
+const solid = "inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-full bg-ink px-5 text-sm font-semibold whitespace-nowrap text-paper transition-transform hover:bg-ink-hover active:scale-[0.96] disabled:opacity-50";
+const quiet = "inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-signal-ink underline underline-offset-2 disabled:opacity-50";
+
+export type ApplicationsProps = {
+  picks: Pick[];
+  cloud: CloudApply[];
+  history: SiteHistory;
+  accounts: boolean;
+  preparing: string;
+  pilotOn: boolean;
+  onProgress: () => Promise<boolean>;
+  onRefresh: () => Promise<void>;
+  onApplied: (id: string) => Promise<void>;
+};
+
+export const applicationRows = (picks: Pick[], cloud: CloudApply[], preparing: string, history: SiteHistory) => {
+  const byPick = new Map(cloud.map((c) => [c.pickId, c]));
+  return picks.map((p) => rowFor(p, byPick.get(p.id), preparing, history)).filter((r) => r !== null);
+};
+
+export function Applications({ picks, cloud, history, accounts, preparing, pilotOn, onProgress, onRefresh, onApplied }: ApplicationsProps) {
+  const [only, setOnly] = useState<Group | "all">("all");
+  const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState("");
-  const [err, setErr] = useState("");
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [now, setNow] = useState(0);
   const [lost, setLost] = useState(false);
-  const byPick = new Map(cloud.map((c) => [c.pickId, c]));
-  const items = picks
-    .map((p) => itemFor(p, byPick.get(p.id), accounts, preparing))
-    .filter((x) => x !== null)
-    .sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind));
-  const count = (...k: Kind[]) => items.filter((x) => k.includes(x.kind)).length;
-  const moving = items.some((x) => x.kind === "working") || cloud.some((c) => ["queued", "approved"].includes(c.status)) || picks.some((p) => p.status === "approved" && p.note === WAITING_NOTE);
+  const rows = applicationRows(picks, cloud, preparing, history);
+  const moving = rows.some((r) => r.group === "working" || r.group === "line");
 
   // Look again every 8 seconds while something is moving, each minute while automatic applying is on, and when the
   // member comes back to this tab. Never while the tab is hidden.
@@ -126,115 +187,263 @@ export function ProgressPanel({ picks, cloud, accounts, preparing, pilotOn, onPr
     // eslint-disable-next-line react-hooks/exhaustive-deps -- onProgress only calls state setters; restarting the timer each render would keep it from firing
   }, [moving, pilotOn]);
 
-  if (!items.length) return null;
-
-  const retry = async (id: string) => {
-    setBusy(id);
-    setErr("");
-    const r = await queueCloudAction([id]);
-    if (!r.ok) setErr(r.message);
+  const run = async (key: string, does: () => Promise<{ ok: true; text: string } | { ok: false; message: string }>) => {
+    setBusy(key);
+    setMsg(null);
+    const r = await does();
+    setMsg(r.ok ? { ok: true, text: r.text } : { ok: false, text: r.message });
     await onRefresh();
     setBusy("");
   };
-  const current = items.filter((x) => x.kind === "working");
-  const tally: [number, string, Kind][] = [
-    [count("sent"), "applied", "sent"],
-    [count("working"), "working on now", "working"],
-    [count("line"), "in line", "line"],
-    [count("you", "check"), "need you", "you"],
-    [count("stopped"), "stopped", "stopped"],
-    [count("unsent"), "not sent yet", "unsent"],
-  ];
+  const apply = (key: string, ids: string[]) =>
+    run(key, async () => {
+      const r = await queueCloudAction(ids);
+      return r.ok ? { ok: true, text: r.queued ? `Started ${r.queued} ${r.queued === 1 ? "application" : "applications"}. Follow ${r.queued === 1 ? "it" : "them"} here; you can close this page.` : "Those are already under way." } : r;
+    });
+  const approve = (key: string, ids: string[]) =>
+    run(key, async () => {
+      const r = await approveCloudAction(ids);
+      return r.ok ? { ok: true, text: `${r.approved ? `Sending ${r.approved} ${r.approved === 1 ? "application" : "applications"} now.` : ""}${r.waiting ? ` ${r.waiting} still ${r.waiting === 1 ? "needs" : "need"} your answers first.` : ""}`.trim() } : r;
+    });
+
+  const count = (g: Group) => rows.filter((r) => r.group === g).length;
+  const working = rows.filter((r) => r.group === "working");
+  const there = GROUPS.filter((g) => count(g.id));
+  // The filter's last job moved on: back to everything.
+  const shown = only !== "all" && !count(only) ? "all" : only;
+
+  if (!rows.length)
+    return (
+      <div className="rounded-2xl border border-line bg-surface p-6">
+        <p className="font-semibold">No applications yet.</p>
+        <p className="mt-1 text-sm text-muted">Choose jobs under New jobs, and each one shows up here with how it’s going.</p>
+      </div>
+    );
+
+  const clean = rows.filter((r) => r.c?.status === "filled" && !r.c.partial && !r.missing.length).map((r) => r.c!.id);
+  const startable = rows.filter((r) => r.group === "start" && serverReady(r.p.applyUrl, accounts)).map((r) => r.p.id);
 
   return (
-    <section id="progress" aria-labelledby="progress-h" className="scroll-mt-24 rounded-2xl border border-line bg-surface p-5">
-      <h2 id="progress-h" className="font-display text-2xl font-semibold">
-        Live progress
-      </h2>
-      <p aria-live="polite" className="mt-1 text-sm text-muted">
-        {current.length ? `Now: ${current.map((x) => `${x.title} at ${x.company}`).join("; ")}.` : moving ? "Waiting for a free browser. The next one starts by itself." : "Nothing is running right now."}
-        {moving ? " You can close this page." : ""}
-        {lost ? " Couldn’t get the latest just now; trying again." : ""}
-      </p>
-      <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm">
-        {tally
-          .filter(([n, , k]) => n || k === "sent")
-          .map(([n, text, k]) => (
-            <li key={text}>
-              <strong className={`tabular-nums ${TONE[k]}`}>{n}</strong> {text}
-            </li>
+    <section aria-label="Applications" className="flex flex-col gap-6">
+      <div>
+        <p aria-live="polite" className="font-semibold text-pretty">
+          {working.length ? `Applying now: ${working.map((r) => `${r.p.title} at ${r.p.company}`).join("; ")}.` : moving ? "The next application starts by itself in a moment." : "Nothing is being applied to right now."}
+          {lost ? " Couldn’t get the latest just now; trying again." : ""}
+        </p>
+        <div role="group" aria-label="Show" className="mt-3 flex flex-wrap gap-2">
+          {[{ id: "all" as const, short: "all", n: rows.length, tone: "" }, ...there.map((g) => ({ id: g.id, short: g.short, n: count(g.id), tone: g.tone })), ...(count("sent") ? [] : [{ id: "sent" as const, short: "applied", n: 0, tone: "text-muted" }])].map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              aria-pressed={shown === f.id}
+              disabled={!f.n}
+              onClick={() => setOnly(f.id)}
+              className={`inline-flex min-h-10 items-center gap-1.5 rounded-full border px-3.5 text-sm ${shown === f.id ? "border-ink bg-ink text-paper" : "border-line hover:border-ink disabled:hover:border-line"}`}
+            >
+              <strong className={`tabular-nums ${shown === f.id ? "" : f.tone}`}>{f.n}</strong> {f.short}
+            </button>
           ))}
-      </ul>
-      {err ? (
-        <p role="alert" className="mt-3 rounded-xl bg-[#b42318]/10 px-4 py-3 text-sm text-[#b42318]">
-          {err}
+        </div>
+      </div>
+
+      {msg ? (
+        <p role="status" className={`rounded-xl px-4 py-3 text-sm ${msg.ok ? "bg-[#1f7a4d]/10 text-[#1f7a4d]" : "bg-[#b42318]/10 text-[#b42318]"}`}>
+          {msg.text}
         </p>
       ) : null}
-      <ul className="mt-4 divide-y divide-line rounded-xl border border-line">
-        {(all ? items : items.slice(0, SHOWN)).map((x) => {
-          const Icon = ICON[x.kind];
-          const time = ago(x.since, now);
+
+      {there
+        .filter((g) => shown === "all" || shown === g.id)
+        .map((g) => {
+          const list = rows.filter((r) => r.group === g.id);
           return (
-            <li key={x.id} className={`flex gap-3 px-4 py-3 ${x.kind === "working" ? "bg-signal/10" : ""}`}>
-              <Icon aria-hidden="true" className={`mt-0.5 size-5 shrink-0 ${TONE[x.kind]} ${x.kind === "working" ? "animate-spin motion-reduce:animate-none" : ""}`} />
-              <div className="min-w-0 flex-1 text-sm">
-                <p className="text-base font-medium">
-                  {x.title} <span className="font-normal text-muted">· {x.company}</span>
-                </p>
-                <p className={`font-semibold ${TONE[x.kind]}`}>
-                  {x.label}
-                  {time ? <span className="font-normal text-muted"> · {time}</span> : null}
-                </p>
-                {x.detail ? <p className="mt-0.5 max-w-[75ch] text-muted">{x.detail}</p> : null}
-                <Steps steps={x.steps} />
-                <div className="flex flex-wrap items-center gap-x-4">
-                  {x.link ? (
-                    <a href={x.link.href} className="inline-flex min-h-10 items-center font-semibold text-signal-ink underline">
-                      {x.link.text}
-                    </a>
-                  ) : null}
-                  {x.retry ? (
-                    <button type="button" onClick={() => retry(x.id)} disabled={busy !== ""} className="inline-flex min-h-10 items-center gap-1.5 font-semibold text-signal-ink underline disabled:opacity-50">
-                      {busy === x.id ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <RotateCcw aria-hidden="true" className="size-4" />}
-                      Try again
-                    </button>
-                  ) : null}
-                  {x.url && (x.kind === "stopped" || x.kind === "check" || (x.kind === "unsent" && !x.link)) ? (
-                    <a href={x.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 items-center gap-1 underline">
-                      Open the application <ArrowUpRight aria-hidden="true" className="size-3.5" />
-                    </a>
-                  ) : null}
+            <div key={g.id}>
+              <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+                <div>
+                  <h2 className="font-display text-xl font-semibold">
+                    {g.title} <span className="text-base font-normal text-muted tabular-nums">{list.length}</span>
+                  </h2>
+                  {g.lead ? <p className="max-w-[65ch] text-sm text-muted text-pretty">{g.lead}</p> : null}
                 </div>
+                {g.id === "you" && clean.length > 1 ? (
+                  <button type="button" onClick={() => approve("all", clean)} disabled={busy !== ""} className={solid}>
+                    {busy === "all" ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <Send aria-hidden="true" className="size-4" />}
+                    Approve and send {clean.length}
+                  </button>
+                ) : null}
+                {g.id === "start" && startable.length > 1 ? (
+                  <button type="button" onClick={() => apply("all", startable)} disabled={busy !== ""} className={solid}>
+                    {busy === "all" ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <Send aria-hidden="true" className="size-4" />}
+                    Apply to all {startable.length}
+                  </button>
+                ) : null}
               </div>
-            </li>
+              <ul className="mt-3 divide-y divide-line rounded-2xl border border-line bg-surface">
+                {list.map((r) => (
+                  <Application key={r.p.id} r={r} now={now} accounts={accounts} open={open === r.p.id} busy={busy} onOpen={() => setOpen(open === r.p.id ? null : r.p.id)} onApply={() => apply(r.p.id, [r.p.id])} onApprove={() => approve(r.p.id, [r.c!.id])} onApplied={() => onApplied(r.p.id)} onRefresh={onRefresh} />
+                ))}
+              </ul>
+            </div>
           );
         })}
-      </ul>
-      {items.length > SHOWN ? (
-        <button type="button" onClick={() => setAll(!all)} aria-expanded={all} className="mt-2 min-h-10 text-sm font-semibold text-signal-ink underline">
-          {all ? "Show fewer" : `Show all ${items.length}`}
-        </button>
-      ) : null}
     </section>
   );
 }
 
-export function Steps({ steps }: { steps: CloudApply["steps"] }) {
-  const shown = steps.filter((s) => STEP[s.event]);
-  if (!shown.length) return null;
+const STAGES = ["Resume and letter", "Employer’s form", "Send"];
+
+function Application({ r, now, accounts, open, busy, onOpen, onApply, onApprove, onApplied, onRefresh }: { r: Row; now: number; accounts: boolean; open: boolean; busy: string; onOpen: () => void; onApply: () => void; onApprove: () => void; onApplied: () => void; onRefresh: () => Promise<void> }) {
+  const { p, c, group } = r;
+  const Icon = ICON[group];
+  const tone = GROUPS.find((g) => g.id === group)!.tone;
+  const time = minutes(r.since, now);
+  const answering = c?.status === "filled";
+  const mine = busy === p.id;
+  const spin = mine ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : null;
+  const panel = `app-${p.id}`;
   return (
-    <details className="mt-1">
-      <summary className="cursor-pointer text-muted">What happened</summary>
-      <ol className="mt-2 flex flex-col gap-1">
-        {shown.map((s, i) => (
-          <li key={i} className="flex gap-3">
-            <time dateTime={s.at} suppressHydrationWarning className="w-32 shrink-0 text-muted tabular-nums">
-              {new Date(s.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
-            </time>
-            <span>{STEP[s.event]}</span>
-          </li>
-        ))}
-      </ol>
-    </details>
+    <li className={group === "working" ? "bg-signal/10 first:rounded-t-2xl last:rounded-b-2xl" : ""}>
+      <div className="flex flex-col gap-1.5 p-4 sm:flex-row sm:items-start sm:gap-4">
+        <div className="flex min-w-0 flex-1 gap-3">
+          <Icon aria-hidden="true" className={`mt-0.5 size-5 shrink-0 ${tone} ${group === "working" ? "animate-spin motion-reduce:animate-none" : ""}`} />
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold text-pretty">
+              {p.title} <span className="font-normal text-muted">· {p.company}</span>
+            </p>
+            <p className="mt-0.5 max-w-[70ch] text-sm text-pretty text-muted">
+              <span className={`font-semibold ${tone}`}>{group === "working" ? r.doing : r.status}</span>
+              {time ? ` · ${time}` : ""}
+              {r.why ? ` · ${r.why}` : ""}
+            </p>
+            {group === "working" ? (
+              <ol aria-label="How far it is" className="mt-3 grid max-w-md grid-cols-3 gap-2 text-xs">
+                {STAGES.map((s, i) => (
+                  <li key={s} aria-current={i === r.stage ? "step" : undefined} className={i <= r.stage ? "font-semibold" : "text-muted"}>
+                    <span aria-hidden="true" className={`mb-1 block h-1 rounded-full ${i < r.stage ? "bg-[#1f7a4d]" : i === r.stage ? "bg-signal" : "bg-ink/10"}`} />
+                    {s}
+                  </li>
+                ))}
+              </ol>
+            ) : null}
+            {r.missing.length && !(open && answering) ? (
+              <div className="mt-2 text-sm">
+                <p className="font-semibold">Missing:</p>
+                <ul className="mt-0.5 list-disc ps-5 marker:text-muted">
+                  {r.missing.slice(0, open ? 20 : 4).map((m) => (
+                    <li key={m} className="max-w-[65ch] text-pretty">{m.length > 110 ? `${m.slice(0, 108).trimEnd()}…` : m}</li>
+                  ))}
+                </ul>
+                {!open && r.missing.length > 4 ? <p className="text-muted">and {r.missing.length - 4} more</p> : null}
+              </div>
+            ) : null}
+          </div>
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 ps-8 sm:justify-end sm:ps-0">
+          {answering && !open ? (
+            <button type="button" onClick={onOpen} aria-expanded={open} aria-controls={panel} className={solid}>
+              {r.missing.length ? "Answer" : "Check and send"}
+            </button>
+          ) : null}
+          {group === "you" && !c ? (
+            <Link href={`/jobs/${encodeURIComponent(p.jobId)}/apply`} className={solid}>
+              Answer and send
+            </Link>
+          ) : null}
+          {group === "start" ? (
+            serverReady(p.applyUrl, accounts) ? (
+              <button type="button" onClick={onApply} disabled={busy !== ""} className={solid}>
+                {spin}
+                Apply for me
+              </button>
+            ) : (
+              <a href="#need-accounts" className={quiet}>
+                Needs an account
+              </a>
+            )
+          ) : null}
+          {r.retry ? (
+            <button type="button" onClick={onApply} disabled={busy !== ""} className={quiet}>
+              {spin ?? <RotateCcw aria-hidden="true" className="size-4" />}
+              {c ? "Try again" : "Try anyway"}
+            </button>
+          ) : null}
+          {group === "finish" && p.applyUrl ? (
+            <a href={p.applyUrl} target="_blank" rel="noopener noreferrer" className={solid}>
+              Open and finish <ArrowUpRight aria-hidden="true" className="size-4" />
+            </a>
+          ) : null}
+          <button type="button" onClick={onOpen} aria-expanded={open} aria-controls={panel} className="inline-flex min-h-11 items-center gap-1 text-sm text-muted hover:text-ink">
+            {open ? "Close" : "Details"}
+            <ChevronDown aria-hidden="true" className={`size-4 transition-transform ${open ? "rotate-180" : ""}`} />
+          </button>
+        </div>
+      </div>
+      {open ? (
+        <div id={panel} className="border-t border-line p-4 text-sm sm:ps-12">
+          {answering ? <CloudItem key={c.id} item={c} url={p.applyUrl} busy={busy !== ""} onApprove={onApprove} onChange={onRefresh} /> : null}
+          <Details r={r} onApplied={onApplied} />
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+/** Everything else about one application: Rolearch's full note, the picture, what it did, and the documents it wrote. */
+function Details({ r: { p, c, group, why }, onApplied }: { r: Row; onApplied: () => void }) {
+  const steps = (c?.steps ?? []).filter((s) => STEP[s.event]);
+  const picture = c && c.status !== "filled" ? c.shots[c.shots.length - 1] : "";
+  return (
+    <div className="flex flex-col gap-4">
+      {c?.note && c.note !== why && c.status !== "filled" ? <p className="max-w-[70ch] text-pretty">{c.note}</p> : null}
+      {c?.problem === "human_code" ? (
+        <a href="#inbox" className={quiet}>
+          See the code in your Apply Inbox
+        </a>
+      ) : null}
+      {steps.length ? (
+        <div>
+          <p className="font-semibold">What Rolearch did</p>
+          <ol className="mt-1 flex flex-col gap-1">
+            {steps.map((s, i) => (
+              <li key={i} className="flex gap-3">
+                <time dateTime={s.at} suppressHydrationWarning className="w-32 shrink-0 text-muted tabular-nums">
+                  {new Date(s.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
+                </time>
+                <span>{STEP[s.event]}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-x-5">
+        <Link href={`/jobs/${encodeURIComponent(p.jobId)}`} className={quiet}>
+          The job
+        </Link>
+        {picture ? (
+          <a href={picture} target="_blank" rel="noopener noreferrer" className={quiet}>
+            Picture of the employer’s page
+          </a>
+        ) : null}
+        {p.resumeVersionId ? (
+          <Link href="/account/resumes" className={quiet}>
+            Tailored resume{p.afterScore !== null ? ` (match ${p.beforeScore} → ${p.afterScore})` : ""}
+          </Link>
+        ) : null}
+        {p.status === "ready" && group !== "working" && group !== "line" ? (
+          <button type="button" onClick={onApplied} className={quiet}>
+            I already applied
+          </button>
+        ) : null}
+      </div>
+      {p.coverLetter ? (
+        <details>
+          <summary className="min-h-10 cursor-pointer font-semibold">Cover letter</summary>
+          <p className="mt-1 max-w-[70ch] whitespace-pre-line text-muted">{p.coverLetter}</p>
+          <button type="button" onClick={() => navigator.clipboard.writeText(p.coverLetter)} className={quiet}>
+            Copy
+          </button>
+        </details>
+      ) : null}
+    </div>
   );
 }

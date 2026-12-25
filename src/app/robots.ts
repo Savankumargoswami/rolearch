@@ -8,7 +8,7 @@ const TRAINING_BOTS = [
   "GoogleOther-Image", "GoogleOther-Video", "Applebot-Extended", "Amazonbot", "PetalBot", "KeenableBot", "cohere-ai", "Diffbot",
   "ImagesiftBot", "Timpibot", "omgili", "AhrefsBot", "SemrushBot", "MJ12bot", "DotBot", "DataForSeoBot", "BLEXBot",
 ];
-const AI_SEARCH_BOTS = ["meta-webindexer", "OAI-SearchBot", "ChatGPT-User", "PerplexityBot", "Claude-SearchBot", "Claude-User"];
+const AI_SEARCH_BOTS = ["meta-webindexer", "OAI-SearchBot", "ChatGPT-User", "PerplexityBot", "Claude-SearchBot", "Claude-User", "ExaSearchBot", "ShapBot"];
 
 export default async function robots(): Promise<MetadataRoute.Robots> {
   const pages = await jobSitemapPages();

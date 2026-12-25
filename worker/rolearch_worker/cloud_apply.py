@@ -142,7 +142,7 @@ def wrapper(fill_js: str) -> str:
         "} } };\n"
         + fill_js
         + "\nwindow.__rolearchCloud = { fill: rolearchFill, final: rolearchFinalButton, blockers: rolearchBlockers, text: rolearchButtonText,"
-        " thanks: ROLEARCH_THANKS, visible: rolearchVisible };\n})();"
+        " date: rolearchDate, thanks: ROLEARCH_THANKS, visible: rolearchVisible };\n})();"
     )
 
 
@@ -357,6 +357,8 @@ def press_submit(db, row: dict, api: Api, page, button, **cols: object) -> None:
     if outcome == "sent":
         api.call("sent")
         return finish(db, row, "sent", sent_at=True, note="Sent. The employer confirmed your application.", **cols)
+    if outcome == "human":
+        return finish(db, row, "needs_you", "human_code", note="Everything was filled in, but the employer emailed a code to check that you’re a person, so it isn’t sent. Finish it in your own browser. If it asks for a code there, the code is in your Apply Inbox.", **cols)
     if outcome == "captcha":
         return finish(db, row, "needs_you", "captcha", note="After Submit, the employer asked for a robot check (CAPTCHA), so it wasn’t sent. Open it with the browser extension to send it yourself.", **cols)
     if outcome == "error":
@@ -385,6 +387,7 @@ def do_guided(browser, db, row: dict, key: str, fill_js: str) -> None:
             raise RuntimeError(str(got.get("message", ""))[:200])
         data = got["data"]
         data["autoNext"] = False
+        data["askAgree"] = True
         try:
             page, button = guided.drive(page, api, bridge, data, row, db, run_fill, keep)
         except wd.NeedsYou as e:
@@ -572,23 +575,25 @@ def do_workday(browser, db, row: dict, key: str, fill_js: str) -> None:
             if wd.on_sign_in(page):
                 account_id = wd.get_signed_in(page, db, str(row["user_id"]), row["apply_url"], signed)
                 db.execute("update cloud_applies set account_id = %s where id = %s", (account_id, row["id"]))
-                wd._settle(page)
+                wd._wait_for(page, f"{NEXT_BUTTON}, {wd.APPLY}, {wd.MANUALLY}")
                 if not page.locator(NEXT_BUTTON).count():
                     wd.start_application(page, row["apply_url"])  # signed in, but back on the job page
                     if wd.on_sign_in(page):
                         raise wd.NeedsYou("The employer's site asked to sign in again. Sign in there yourself (see Your employer accounts).")
         except wd.NeedsYou as e:
             why = str(e)
-            return stop("blocked" if "blocks automated" in why else "captcha" if "robot check" in why else "sign_in", why)
+            return stop(getattr(e, "code", "") or "blocked" if getattr(e, "code", "") or "blocks automated" in why else "captcha" if "robot check" in why else "sign_in", why)
         got = api.call("fill", url=page.url)
         if not got.get("ok"):
             raise RuntimeError(str(got.get("message", ""))[:200])
         data = got["data"]
         data["autoNext"] = False
+        data["askAgree"] = True
         filled: list[str] = []
         last = ""
         same = 0
         for _step in range(14):
+            wd._wait_for(page, NEXT_BUTTON)
             wd._settle(page, 8_000)
             if wd._robot_check(page):
                 return stop("captcha", "The employer's page asked for a robot check (CAPTCHA), which only you can do. Open it with the browser extension to finish it.")
@@ -612,6 +617,7 @@ def do_workday(browser, db, row: dict, key: str, fill_js: str) -> None:
             nxt = page.locator(NEXT_BUTTON)
             label = nxt.first.inner_text(timeout=3_000).strip() if nxt.count() else ""
             if not label:
+                api.shot(page, form_only=False)
                 return stop("no_form", "Rolearch couldn’t find the next step on the employer's page. Open the application to finish it.")
             if re.search(r"submit", label, re.I):
                 event(db, row, "last_page")

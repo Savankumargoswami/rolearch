@@ -438,27 +438,31 @@ export const SITEMAP_PAGE = 20000;
 // to a generous page count (files past the end are simply empty) and let the hourly refresh fill them in.
 const BUILDING = process.env.NEXT_PHASE === "phase-production-build";
 const FALLBACK_PAGES = 60;
+// Jobs are re-imported every 8 hours, and each file is over a megabyte to store: no need to store it again hourly.
+const SITEMAP_LIFE = { stale: 300, revalidate: 8 * 3600, expire: 3 * 86400 };
 
 /** How many sitemap files the open jobs fill (db/021_sitemap_pages.sql keeps them prebuilt). */
 export async function jobSitemapPages(): Promise<number> {
   "use cache: remote";
-  cacheLife("hours");
   const n = await rpc<number>("job_sitemap_count", {});
   if (n == null) {
-    if (BUILDING) return FALLBACK_PAGES;
-    throw new Error("job_sitemap_count failed");
+    if (!BUILDING) throw new Error("job_sitemap_count failed");
+    cacheLife("hours");
+    return FALLBACK_PAGES;
   }
+  cacheLife(SITEMAP_LIFE);
   return Math.max(1, Math.ceil(n / SITEMAP_PAGE));
 }
 
 /** One sitemap file's open jobs: [id, posted date]. */
 export async function jobSitemap(page: number): Promise<[string, string | null][]> {
   "use cache: remote";
-  cacheLife("hours");
   const rows = await rpc<[string, string | null][]>("job_sitemap", { p_page: page, p_size: SITEMAP_PAGE });
   if (rows == null) {
-    if (BUILDING) return [];
-    throw new Error(`job_sitemap page ${page} failed`);
+    if (!BUILDING) throw new Error(`job_sitemap page ${page} failed`);
+    cacheLife("hours");
+    return [];
   }
+  cacheLife(SITEMAP_LIFE);
   return rows;
 }

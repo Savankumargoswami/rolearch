@@ -29,7 +29,7 @@ state:
 
 action:
 - click: press "ref" to move on. On a job page, the button that starts the application for THIS job (never another job, never "save job" or "job alert"). On a choice: prefer applying manually or as a guest, without an account; else with an email and password. Never LinkedIn, Indeed, Google, Facebook, Apple or similar. On a form: "ref" is the button that goes to the next page (Next, Continue, Save and continue); the fields are filled for you before it is pressed. On a review page: the button that goes on or sends.
-- account: a sign-in, create-account or enter-your-email form. In "account" give the refs of its email box, password box, repeat-password box, the boxes that must be ticked to make the account, the button that goes on, and in "other" the link or button that switches between signing in and creating an account. Never tick marketing, job alert or text message boxes.
+- account: a sign-in, create-account or enter-your-email form. In "account" give the refs of its email box, password box, repeat-password box, the boxes that must be ticked to make the account (or the link that opens its terms to be accepted), the button that goes on, and in "other" the link or button that switches between signing in and creating an account. Never tick marketing, job alert or text message boxes.
 - code: the page asks for an emailed code or link. In "code" give the ref of the (first) code box and the button that goes on.
 - wait: the page is still loading. stop: this can't be done here (say why): for example it only takes applications by phone, email or text message, or asks for a government ID or payment.
 

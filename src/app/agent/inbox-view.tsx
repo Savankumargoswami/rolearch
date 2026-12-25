@@ -124,8 +124,10 @@ export function InboxPanel({ inbox, onRefresh }: { inbox: Inbox; onRefresh: () =
       void readMailAction(m.id);
     }
   };
-  // Codes and email checks are for Auto Apply; the member sees employers' messages first.
-  const mail = allMail ? inbox.mail : inbox.mail.filter((m) => m.kind !== "code" && m.kind !== "verify");
+  // Codes and email checks are mostly for Auto Apply; the member sees employers' messages first, and the last day's codes,
+  // which an employer's own page may ask them for.
+  const [dayAgo] = useState(() => Date.now() - 86_400_000);
+  const mail = allMail ? inbox.mail : inbox.mail.filter((m) => m.kind !== "verify" && (m.kind !== "code" || Date.parse(m.receivedAt) > dayAgo));
   const hidden = inbox.mail.length - mail.length;
 
   return (

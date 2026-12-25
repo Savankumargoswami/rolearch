@@ -27,6 +27,9 @@ THANKS = re.compile(
     re.I,
 )
 FINAL = re.compile(r"^(submit|send|complete|finish)\b.{0,24}$|submit (my |your |this |the )?application|send (my |your )?application|apply now and submit", re.I)
+# After Submit, some forms (Greenhouse) email a code "to confirm you're a human". That is a robot check like any other:
+# only the member may answer it, so the application goes back to them.
+HUMAN_CODE = re.compile(r"(verification|security) code (was|has been) sent.{0,200}(human|robot|submit your application)|code to confirm (that )?you.{1,6}re (a )?human", re.I | re.S)
 OTHER_LOGIN = re.compile(r"linked ?in|indeed|google|facebook|apple\b|microsoft|seek\b|xing|glassdoor", re.I)
 NEVER = re.compile(r"(^|\.)(linkedin\.com|indeed\.com|glassdoor\.com|ziprecruiter\.com|smartrecruiters\.com|accounts\.google\.com|facebook\.com)$", re.I)
 
@@ -39,13 +42,19 @@ ELEMENTS_JS = r"""() => {
   document.querySelectorAll('[data-rl]').forEach((e) => e.removeAttribute('data-rl'));
   for (const el of document.querySelectorAll('button, input, select, textarea, a[href], [role=button], [role=link], [role=combobox], [role=checkbox], [role=radio], [role=menuitem], [role=tab]')) {
     if (seen.has(el) || (el.type || '') === 'hidden') continue;
+    if (/honey-?pot|beecatcher/i.test(`${el.name || ''} ${el.id} ${el.className} ${el.getAttribute('aria-label') || ''} ${el.getAttribute('data-automation-id') || ''}`)) continue; // a trap box: people never see it, so it stays empty
     seen.add(el);
     const r = el.getBoundingClientRect();
     const s = getComputedStyle(el);
-    if (el.type !== 'file' && (r.width < 2 || r.height < 2 || s.visibility === 'hidden' || s.display === 'none')) continue;
+    // A drawn tick box has the real one unseen behind it: what counts is that its own line of text shows.
+    const tick = el.type === 'checkbox' || el.type === 'radio';
+    const line = tick && (r.width < 2 || r.height < 2 || s.visibility === 'hidden' || s.display === 'none' || s.opacity === '0') ? (el.labels && el.labels[0]) || el.closest('label') || el.parentElement : null;
+    const lr = line && line.getBoundingClientRect();
+    if (line && !(lr.width > 20 && lr.height > 8 && lr.right > 0 && t(line.innerText).length > 3 && t(line.innerText).length < 600)) continue;
+    if (!line && el.type !== 'file' && (r.width < 2 || r.height < 2 || s.visibility === 'hidden' || s.display === 'none')) continue;
     const tag = el.tagName.toLowerCase();
     const input = tag === 'input' || tag === 'select' || tag === 'textarea';
-    const near = input ? t((el.labels && [...el.labels].map((l) => l.textContent).join(' ')) || el.getAttribute('aria-label') || document.getElementById((el.getAttribute('aria-labelledby') || '').split(' ')[0])?.textContent || el.placeholder || el.name || el.id) : t(el.getAttribute('aria-label') || el.innerText || el.value || el.title || el.querySelector('img')?.alt);
+    const near = input ? t((el.labels && [...el.labels].map((l) => l.textContent).join(' ')) || el.getAttribute('aria-label') || document.getElementById((el.getAttribute('aria-labelledby') || '').split(' ')[0])?.textContent || el.placeholder || (line && line.innerText) || el.name || el.id) : t(el.getAttribute('aria-label') || el.innerText || el.value || el.title || el.querySelector('img')?.alt);
     if (!near && !input) continue;
     const button = tag === 'button' || el.type === 'submit' || el.type === 'button';
     const e = { ref: ++n, kind: tag === 'a' ? 'link' : button ? 'button' : input ? (tag === 'input' ? `input:${el.type || 'text'}` : tag) : (el.getAttribute('role') || tag), label: (button && input ? t(el.value) || near : near).slice(0, 120) };
@@ -99,19 +108,74 @@ def by_ref(page, ref: object):
     return loc.first if loc.count() else None
 
 
+COOKIES_JS = r"""() => {
+  const shown = (e) => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 2 && r.height > 2 && s.visibility !== 'hidden' && s.display !== 'none'; };
+  const covers = (e) => { const s = getComputedStyle(e); return (s.position === 'fixed' || s.position === 'absolute') && shown(e); };
+  // The notice: a layer over the page that talks about cookies and holds no form of its own.
+  const notices = [...document.querySelectorAll('div, section, aside, dialog')].filter((e) => covers(e) && /\bcookies?\b/i.test(e.innerText || '') && (e.innerText || '').length < 3000 && !e.querySelector('input[type=email], input[type=password], input[type=file], textarea'));
+  if (!notices.length) return '';
+  for (const n of notices) {
+    const no = [...n.querySelectorAll('button, a, [role=button]')].find((b) => shown(b) && /^(decline|reject|refuse|deny)( all| cookies| all cookies| optional cookies| non-?essential cookies)?$|^(only |use )?(strictly )?(necessary|essential)( cookies)?( only)?$|^continue without/i.test((b.innerText || '').trim()));
+    if (no) { no.click(); return 'declined'; }
+  }
+  // No way to say no: put the notice out of the way without answering it, so nothing is agreed to.
+  for (const n of notices) n.style.setProperty('display', 'none', 'important');
+  for (const e of document.querySelectorAll('body > div, body > * > div')) {
+    const r = e.getBoundingClientRect();
+    if (covers(e) && r.width >= innerWidth * 0.95 && r.height >= innerHeight * 0.95 && !(e.innerText || '').trim() && !e.querySelector('input, iframe')) e.style.setProperty('display', 'none', 'important');
+  }
+  return 'hidden';
+}"""
+
+ORACLE = re.compile(r"\.oraclecloud\.com/hcmUI/", re.I)
+# What an Oracle page shows once it has really drawn: Apply, a box to fill, or that the job is gone.
+ORACLE_JS = r"""() => [...document.querySelectorAll('button, a')].some((b) => /^\s*(apply( now)?|next|submit)\s*$/i.test(b.innerText || '') && b.getBoundingClientRect().width > 2)
+  || [...document.querySelectorAll('input[type=email], input[type=file], textarea')].some((e) => e.getBoundingClientRect().width > 2)
+  || /no longer (available|accepting|posted)|job (isn.t|is not) available/i.test(document.body ? document.body.innerText : '')"""
+
+LOOKS_JS = "() => `${document.querySelectorAll('button, input, select, textarea, a[href]').length}|${(document.body ? document.body.innerText : '').length}`"
+
+
+def ready(page) -> None:
+    """Wait for the page to finish drawing itself, so the AI is never asked about half a page. Many employer sites
+    (Oracle's take about 20 seconds) go on drawing long after they've loaded."""
+    if ORACLE.search(page.url):
+        for _ in range(45):
+            if wd.read(page, ORACLE_JS):
+                break
+            time.sleep(1)
+    last, calm = "", 0
+    for _ in range(15):
+        now = wd.read(page, LOOKS_JS)
+        calm = calm + 1 if now == last else 0
+        last = now
+        if calm >= 2:
+            break
+        time.sleep(1)
+    if wd.read(page, COOKIES_JS):
+        time.sleep(1)
+
+
 def click(page, loc):
     """Press it; returns the page to go on with (a new tab, if it opened one)."""
     ctx = page.context
-    before = len(ctx.pages)
+    before, url, look = len(ctx.pages), page.url, wd.read(page, LOOKS_JS)
     loc.scroll_into_view_if_needed(timeout=5_000)
     try:
         loc.click(timeout=8_000)
     except Exception:  # noqa: BLE001
-        loc.click(timeout=8_000, force=True)
-    time.sleep(1.5)
-    if len(ctx.pages) > before:
+        loc.evaluate("(e) => e.click()")  # something lies over it: press the button itself, not what covers it
+    # The next page or tab can take a while to come: pressing again too early only opens it twice.
+    for _ in range(24):
+        time.sleep(0.5)
+        if len(ctx.pages) > before or page.is_closed() or page.url != url:
+            break
+        if _ >= 5 and wd.read(page, LOOKS_JS) != look:
+            break
+    if len(ctx.pages) > before or page.is_closed():
         page = ctx.pages[-1]
         page.set_default_timeout(30_000)
+        page.wait_for_load_state("domcontentloaded")
     wd._settle(page, 10_000)
     return page
 
@@ -137,6 +201,7 @@ class Account:
         self.made = False
         self.since = time.time()
         self.tries = 0
+        self.agreed: set[str] = set()
 
     def open(self, url: str) -> None:
         if self.id:
@@ -164,6 +229,57 @@ class Account:
             wd.set_account(self.db, self.id, status, note)
 
 
+TERMS_LINK = re.compile(r"^\s*(please )?(read|review|view)( and|,| &) (accept|agree).{0,80}(privacy|terms|statement|agreement|policy)", re.I)
+TICKED_JS = "(e) => e.matches('input[type=checkbox], input[type=radio]') ? e.checked : e.getAttribute('aria-checked') === 'true'"
+ACCEPT_JS = r"""() => {
+  const b = [...document.querySelectorAll('button, a, [role=button], input[type=button], input[type=submit]')].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 2 && r.height > 2; })
+    .find((e) => /^(i )?(accept|agree)( (and|&) (continue|close))?$/i.test((e.innerText || e.value || '').trim()));
+  if (b) b.click();
+  return !!b;
+}"""
+
+
+def agree(page, box, done: set[str]) -> None:
+    """The site's own account terms, which the member allowed Rolearch to accept when they turned on employer accounts.
+    A tick box (often a drawn one, with the real box unseen behind it), or a link that opens the terms with Accept."""
+    if box.evaluate("(e) => e.matches('input[type=checkbox], input[type=radio], [role=checkbox]')"):
+        for press in (lambda: box.click(timeout=4_000), lambda: box.evaluate("(e) => e.click()"), lambda: box.evaluate("(e) => (e.labels && e.labels[0] || e.closest('label') || e).click()")):
+            if box.evaluate(TICKED_JS):
+                break
+            try:
+                press()
+            except Exception:  # noqa: BLE001
+                continue
+            time.sleep(0.8)
+            if not box.evaluate(TICKED_JS):
+                wd.read(page, ACCEPT_JS)  # ticking it opened the terms
+                time.sleep(0.8)
+        return
+    name = box.evaluate("(e) => (e.innerText || e.value || '').trim().slice(0, 80)")
+    if name in done:
+        return
+    done.add(name)
+    box.click(timeout=5_000)
+    for _ in range(8):
+        time.sleep(0.7)
+        if wd.read(page, ACCEPT_JS):
+            time.sleep(1)
+            return
+
+
+def inline_password(page, acct: Account) -> bool:
+    """An application form that also makes the account ("Create an account" at the end of it): the member's password for
+    this site goes in both boxes. True if there were any."""
+    boxes = page.locator("input[type=password]:visible")
+    n = boxes.count()
+    if not n or n > 2:
+        return False
+    acct.open(page.url)
+    for i in range(n):
+        boxes.nth(i).fill(acct.password)
+    return True
+
+
 def account_step(page, acct: Account, plan: dict):
     acct.open(page.url)
     a = plan["account"]
@@ -187,11 +303,11 @@ def account_step(page, acct: Account, plan: dict):
             box.fill(value)
     for ref in (a.get("agree") or [])[:4]:
         box = by_ref(page, ref)
-        if box and not box.is_checked():
-            try:
-                box.check(timeout=4_000)
-            except Exception:  # noqa: BLE001
-                box.check(timeout=4_000, force=True)
+        if box:
+            agree(page, box, acct.agreed)
+    terms = page.locator("a:visible, button:visible, [role=button]:visible").filter(has_text=TERMS_LINK)
+    if new_form and terms.count():  # terms that open in a layer with Accept, instead of a tick box
+        agree(page, terms.first, acct.agreed)
     go = by_ref(page, a.get("go"))
     if not go:
         raise Stop("sign_in", "Rolearch couldn’t find how to sign in on this employer’s site. Open it with the browser extension.")
@@ -255,6 +371,9 @@ def set_extra(page, bridge, sets: list[dict]) -> None:
                 box.select_option(label=value, timeout=4_000)
             elif tag in ("input:checkbox", "input:radio"):
                 box.check(timeout=4_000, force=True)
+            elif tag in ("input:date", "input:month"):
+                box.evaluate("(e, v) => { const d = window.__rolearchCloud.date(e.type, v); if (!d) throw new Error('not a date'); }", value)
+                box.fill(box.evaluate("(e, v) => window.__rolearchCloud.date(e.type, v)", value), timeout=4_000)
             elif tag.startswith(("input", "textarea")) and "password" not in tag and "file" not in tag:
                 box.fill(value, timeout=4_000)
             else:
@@ -278,6 +397,7 @@ def drive(page, api, bridge, data: dict, row: dict, db, run_fill, keep: dict):
     for look in range(MAX_LOOKS):
         if time.time() - start > MAX_SECONDS:
             raise Stop("stuck", "This application took too long to fill. Open it with the browser extension to finish it.")
+        ready(page)
         guard_page(page)
         if job := wd.job_page(page.url):
             raise Stop("workday", job)  # not a problem: do_guided hands it to the Workday code
@@ -334,6 +454,7 @@ def drive(page, api, bridge, data: dict, row: dict, db, run_fill, keep: dict):
             if acct.id:
                 acct.state("active")  # the site let us in
             if state == "form":
+                own_password = inline_password(page, acct)
                 r = run_fill(page, data)
                 time.sleep(1.5)
                 r2 = run_fill(page, data, auto=True)
@@ -348,8 +469,9 @@ def drive(page, api, bridge, data: dict, row: dict, db, run_fill, keep: dict):
                     raise Stop("questions", "")
                 # A required box fill.js named but couldn't fill: shown to the AI on the next look, once.
                 asked = [norm(a["label"]) for a in bridge.asked]
-                cant = [x for x in dict.fromkeys([*(r.get("left") or []), *(r2.get("left") or [])]) if not any(norm(x) in k or k in norm(x) for k in asked if k)]
-                empty = [b for b in page.evaluate("() => window.__rolearchCloud ? window.__rolearchCloud.blockers() : []") if "empty" in b or "sign-in" in b]
+                skip = "password" if own_password else "\0"
+                cant = [x for x in dict.fromkeys([*(r.get("left") or []), *(r2.get("left") or [])]) if skip not in norm(x) and not any(norm(x) in k or k in norm(x) for k in asked if k)]
+                empty = [b for b in page.evaluate("() => window.__rolearchCloud ? window.__rolearchCloud.blockers() : []") if "empty" in b or ("sign-in" in b and not own_password)]
                 page.evaluate("() => document.getElementById('rolearch-pill')?.remove()")
                 if empty:
                     if left:
@@ -380,6 +502,8 @@ def watch_result(page, thanked_before: bool) -> str:
             page = page.context.pages[-1]
             if not thanked_before and THANKS.search(body_text(page)):
                 return "sent"
+            if HUMAN_CODE.search(body_text(page)):
+                return "human"
             if wd._robot_check(page):
                 return "captcha"
         except Exception:  # noqa: BLE001

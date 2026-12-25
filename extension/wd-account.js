@@ -44,6 +44,24 @@ async function rolearchWdSettle(ms) {
   }
 }
 
+// Workday draws its pages with its own script after they load: wait until one of these shows, or an error page does.
+const ROLEARCH_WD_APPLY = "[data-automation-id=adventureButton]";
+const ROLEARCH_WD_STARTED = "input[type=password], [data-automation-id=bottom-navigation-next-button], [data-automation-id=signInLink], [data-automation-id=createAccountLink]";
+const ROLEARCH_WD_CREATE_FORM = "input[data-automation-id=verifyPassword]";
+async function rolearchWdWaitFor(done, seconds) {
+  const end = Date.now() + seconds * 1000;
+  while (Date.now() < end) {
+    if (typeof done === "string" ? rolearchWdOne(done) : done()) return true;
+    if (rolearchWdOne("[data-automation-id=errorContainer]") || rolearchWdBlocked()) return false;
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  return false;
+}
+function rolearchWdClosed() {
+  const box = rolearchWdOne("[data-automation-id=errorContainer]");
+  return Boolean(box) && /page you are looking for doesn.t exist|no longer (available|accepting|open|posted)|(job|position)( posting)? (has been|is) (closed|filled|removed)/i.test(box.innerText);
+}
+
 function rolearchWdRobotCheck() {
   const c = document.querySelector(
     "iframe[src*=recaptcha i][title*=challenge i], iframe[src*=hcaptcha i], iframe[src*=turnstile i], iframe[src*=arkose i], iframe[src*=funcaptcha i], .h-captcha, .cf-turnstile, .g-recaptcha, #px-captcha",
@@ -65,7 +83,12 @@ function rolearchWdOnSignIn() {
   return Boolean(rolearchWdOne("input[type=password]"));
 }
 function rolearchWdNeedsVerify() {
-  return /verif|confirm (your )?(e-?mail|account)|activate your account|check your (e-?mail|inbox)|we (sent|emailed)/i.test(rolearchWdText(3000));
+  return rolearchWdVerifyWords(rolearchWdText(3000));
+}
+function rolearchWdVerifyWords(text) {
+  // "Verify New Password" is a box on the Create Account form, not a request to check the email.
+  const words = text.replace(/(verify|confirm)( your| new)* password/gi, "");
+  return /verif|confirm (your )?(e-?mail|account)|activate your account|check your (e-?mail|inbox)|we (sent|emailed)/i.test(words);
 }
 
 function rolearchWdClick(sel) {
@@ -87,26 +110,46 @@ function rolearchWdFill(sel, value) {
 
 // From a Workday job page to the start of the application: Apply, then Apply Manually.
 async function rolearchWdStartApply() {
-  if (rolearchWdClick("[data-automation-id=adventureButton]")) await rolearchWdSettle();
+  const manual = () => [...document.querySelectorAll("a, button")].some((b) => rolearchWdVisible(b) && /apply manually/i.test(b.textContent || ""));
+  const started = () => rolearchWdOne(ROLEARCH_WD_STARTED) || manual();
+  await rolearchWdWaitFor(() => rolearchWdOne(ROLEARCH_WD_APPLY) || started(), 20);
+  if (rolearchWdClick(ROLEARCH_WD_APPLY)) {
+    await rolearchWdWaitFor(started, 20);
+    await rolearchWdSettle(5000);
+  }
   for (const sel of ["[data-automation-id=applyManually]", "a, button"]) {
     const el = [...document.querySelectorAll(sel)].find((b) => rolearchWdVisible(b) && /apply manually/i.test(b.textContent || ""));
     if (el) {
       el.click();
-      await rolearchWdSettle();
+      await rolearchWdWaitFor(ROLEARCH_WD_STARTED, 20);
+      await rolearchWdSettle(5000);
       break;
     }
   }
 }
 
 async function rolearchWdSignIn(login, password) {
-  if (rolearchWdOne("[data-automation-id=signInLink]") && !rolearchWdOne("input[type=password]")) {
+  // The site may open on Create Account (it has password boxes too): go to its Sign In form first.
+  if (rolearchWdOne("[data-automation-id=signInLink]") && (!rolearchWdOne("input[type=password]") || rolearchWdOne(ROLEARCH_WD_CREATE_FORM))) {
     rolearchWdClick("[data-automation-id=signInLink]");
-    await rolearchWdSettle(6000);
+    await rolearchWdWaitFor("[data-automation-id=signInSubmitButton]", 10);
+    await rolearchWdSettle(4000);
   }
   rolearchWdFill("input[data-automation-id=email], input[type=email]", login);
   rolearchWdFill("input[data-automation-id=password], input[type=password]", password);
-  rolearchWdClick("[data-automation-id=signInSubmitButton]") || rolearchWdClickText("button", /sign in/i);
-  await rolearchWdSettle();
+  // The form's own button first: the page's header has a "Sign In" button as well.
+  rolearchWdPress("signInSubmitButton") || rolearchWdClickText("form button", /sign in/i) || rolearchWdClickText("button", /sign in/i);
+  await rolearchWdWaitFor(() => !rolearchWdOnSignIn() || rolearchWdError() || rolearchWdRobotCheck(), 20);
+  await rolearchWdSettle(5000);
+}
+
+/** Presses a Workday form button. The real ones lie under a see-through layer that takes the click for them. */
+function rolearchWdPress(id) {
+  const button = rolearchWdOne(`[data-automation-id=${id}]`);
+  if (!button) return false;
+  const layer = [...(button.parentElement?.querySelectorAll("[data-automation-id=click_filter]") || [])].find(rolearchWdVisible);
+  (layer || button).click();
+  return true;
 }
 
 function rolearchWdClickText(sel, re) {
@@ -124,12 +167,13 @@ async function rolearchWdCreate(login, password) {
   rolearchWdFill("input[data-automation-id=verifyPassword]", password);
   const box = rolearchWdOne("input[data-automation-id=createAccountCheckbox]");
   if (box && !box.checked) box.click();
-  rolearchWdClick("[data-automation-id=createAccountSubmitButton]") || rolearchWdClickText("button", /create account/i);
-  await rolearchWdSettle();
+  rolearchWdPress("createAccountSubmitButton") || rolearchWdClickText("button", /create account/i);
+  await rolearchWdWaitFor(() => !rolearchWdOne(ROLEARCH_WD_CREATE_FORM) || rolearchWdError() || rolearchWdRobotCheck(), 20);
+  await rolearchWdSettle(5000);
   if (rolearchWdRobotCheck()) return { robot: true };
   const err = rolearchWdError();
   if (err && /already|exists|in use/i.test(err)) return { exists: true };
-  if (err) return { error: err };
+  if (err && !rolearchWdVerifyWords(err)) return { error: err }; // "verify your email" is the next step, not an error
   return { ok: true };
 }
 
@@ -175,6 +219,7 @@ async function rolearchWorkdayAccount(data) {
     if (!/myworkdayjobs\.com|myworkdaysite\.com|workday\.com/i.test(location.hostname) && !data.accountTest) return { status: "not-workday" };
     await rolearchWdStartApply();
     if (rolearchWdBlocked()) return { status: "needs_you", note: "This employer’s site blocked the page. Open it yourself and sign in." };
+    if (rolearchWdClosed()) return { status: "needs_you", note: "The employer has taken this job down, so there’s nothing to apply to." };
     if (rolearchWdRobotCheck()) return { status: "robot", note: "This site shows a robot check. Do that step yourself, then click Fill again." };
     // Already signed in or straight into the form: nothing to do, let fill.js run.
     if (!rolearchWdOnSignIn() && !rolearchWdOne("[data-automation-id=createAccountLink]") && !rolearchWdOne("[data-automation-id=signInLink]")) return { status: "ready" };
